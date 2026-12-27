@@ -1,0 +1,63 @@
+{
+ "threshold": 0.55,
+ "threshold_note": "smallest 0.05 step that lets at most 15 look-alikes through on 295 held-out road-camera frames, as many as the models of 2026-12-22 did there (chosen with every box of the plate detector plate-crops-s from score 0.35 on). With the detector as shipped (its score 0.50 = the server's 0.35) it is 9 look-alikes, and 70 % of the plates are kept; the models of 2026-12-22 kept 24 %",
+ "val_plate_recall": 0.9648,
+ "road_plates": 647,
+ "road_plate_recall": 0.9073,
+ "road_look_alikes": 741,
+ "road_look_alikes_rejected": 0.9136,
+ "val_det_rejected": 0.7436,
+ "val_part_rejected": 0.9938,
+ "val_rand_rejected": 0.9948,
+ "val_uvh_rejected": 0.975,
+ "field_test": {
+  "split": "one gate camera, its events at/after 9:00",
+  "plates": 43,
+  "false_positives": 140,
+  "at_the_threshold": {
+   "field_plate_recall": 0.907,
+   "field_fp_rejected": 0.9786
+  },
+  "at_recall_0.995": {
+   "threshold": 0.0327,
+   "field_plate_recall": 1.0,
+   "field_fp_rejected": 0.8786
+  },
+  "at_recall_0.99": {
+   "threshold": 0.0626,
+   "field_plate_recall": 1.0,
+   "field_fp_rejected": 0.8857
+  },
+  "at_recall_0.985": {
+   "threshold": 0.1268,
+   "field_plate_recall": 1.0,
+   "field_fp_rejected": 0.9429
+  },
+  "at_recall_0.98": {
+   "threshold": 0.165,
+   "field_plate_recall": 1.0,
+   "field_fp_rejected": 0.9643
+  },
+  "at_recall_0.97": {
+   "threshold": 0.366,
+   "field_plate_recall": 0.9535,
+   "field_fp_rejected": 0.9786
+  },
+  "at_recall_0.95": {
+   "threshold": 0.7726,
+   "field_plate_recall": 0.814,
+   "field_fp_rejected": 0.9857
+  }
+ },
+ "train_counts": {
+  "pos": 37508,
+  "neg": 55851
+ },
+ "input": [
+  1,
+  3,
+  48,
+  144
+ ],
+ "layout": "NCHW float32 RGB 0..1; crop = plate box expanded 12% x / 18% y, stretched to 144x48"
+}

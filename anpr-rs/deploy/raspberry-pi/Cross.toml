@@ -1,0 +1,15 @@
+# cross configuration for Raspberry Pi builds. Use it with
+#   CROSS_CONFIG=deploy/raspberry-pi/Cross.toml cross build --release -p anpr-server --target aarch64-unknown-linux-gnu
+# after building the image once:
+#   docker build -t anpr-cross-aarch64:trixie -f deploy/raspberry-pi/Dockerfile.cross deploy/raspberry-pi
+# The resulting binary needs a current OS on the Pi (Raspberry Pi OS Trixie,
+# Ubuntu 24.04+; `anpr --version` fails right away on an OS whose glibc is too
+# old). For Raspberry Pi OS Bookworm build with `--features load-dynamic` in a
+# Bookworm environment instead (README.md, section 4.B).
+
+[target.aarch64-unknown-linux-gnu]
+image = "anpr-cross-aarch64:trixie"
+
+[build.env]
+# Forward an ONNX Runtime download cache location if you set one on the host.
+passthrough = ["ORT_CACHE_DIR"]

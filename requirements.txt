@@ -1,0 +1,11 @@
+# ANPR edge/server module — YOLO detect + Awiros OCR, max streams / min hardware
+numpy
+pyyaml
+opencv-python-headless>=4.8
+onnxruntime>=1.17       # REQUIRED at runtime: detector + OCR ONNX sessions
+                        # (without it PlateDetector silently detects nothing)
+# detector training / export (install only on training box):
+# ultralytics>=8.2
+# onnx>=1.15
+# onnxruntime-gpu / openvino>=2024 / tensorrt for GPU boxes
+# paddleocr / paddlepaddle only needed to export Awiros weights to ONNX; runtime uses ONNX.

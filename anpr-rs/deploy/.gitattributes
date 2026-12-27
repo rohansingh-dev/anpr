@@ -1,0 +1,7 @@
+# Line endings for deploy/: LF everywhere (shell scripts with CRLF do not run on
+# Linux: "/usr/bin/env: 'bash\r': No such file or directory"), CRLF only for the
+# Windows-native files. Checked by deploy/tests/test_deploy.py.
+* text=auto eol=lf
+*.sh text eol=lf
+*.ps1 text eol=crlf
+*.cs text eol=crlf

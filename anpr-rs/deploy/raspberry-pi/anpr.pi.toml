@@ -1,0 +1,118 @@
+# =============================================================================
+# anpr.toml - edge profile for Raspberry Pi 4 / 5 (64-bit OS, CPU inference)
+# =============================================================================
+# Installed by deploy/raspberry-pi/setup.sh as /etc/anpr/anpr.toml when no config
+# exists yet. Every key is documented in deploy/anpr.example.toml; only the
+# values that differ for small ARM boards are commented here.
+#
+# Budget on a 4-core Pi: ~3 cores inference, ~1 core ffmpeg decode + server.
+# Capacity (cameras x fps per board): TODO(measure) with `anpr bench` and a
+# live soak test on your hardware (README.md section 8, docs/DEPLOYMENT.md).
+# =============================================================================
+
+[server]
+host = "0.0.0.0"
+port = 8090
+public_base_url = ""
+cors_origins = ["*"]
+# Edge boxes rarely receive big uploads; a smaller limit protects RAM.
+max_body_mb = 10
+tls_cert = ""
+tls_key = ""
+# The server would download image_url on request; not needed on an edge unit.
+allow_image_url = false
+allow_private_image_url = false
+# Pictures sent to the API: two at a time keep the cameras of the Pi running; the
+# short queue protects RAM (more pictures are answered with 503 "busy").
+max_parallel = 2
+max_queue = 8
+
+[auth]
+enabled = true
+api_keys = []            # set ANPR_API_KEYS in /etc/anpr/anpr.env (setup.sh generates one)
+metrics_public = false
+media_public = false
+
+[engine]
+# ONNX Runtime CPU execution provider (ARM NEON kernels). "xnnpack" only helps
+# with an ONNX Runtime build that includes the XNNPACK provider (see README).
+device = "cpu"
+# Leave one core for ffmpeg decoding and the HTTP server.
+intra_threads = 3
+sessions_per_model = 1
+
+[models]
+# Edge models (input sizes are read from the ONNX files):
+# stage 1, vehicles: the 416 px export of the Indian 7-class vehicle model;
+vehicle_detector = "/opt/anpr/models/anpr_veh7_n_416.onnx"
+# stage 2, plates: the nano plate detector, run on the vehicle crops.
+detector = "/opt/anpr/models/plate_yolo11n.onnx"
+vehicle_typer = ""
+# The small OCR (1.4 M parameters, a few ms per plate on a CPU); it gives
+# no number on unreadable plates instead of inventing one. OCR runs only a few
+# times per vehicle (max_ocr_per_track), so it matters less than the detectors.
+ocr = "/opt/anpr/models/plate_ocr_lite.onnx"
+ocr_charset = ""
+# Plate verifier (small; removes false plates before OCR, which also saves CPU).
+verifier = "/opt/anpr/models/plate_verifier.onnx"
+# HSV heuristic for colour (no extra model on the Pi).
+color = ""
+
+[detect]
+plate_conf = 0.35
+vehicle_conf = 0.40
+iou = 0.45
+# Vehicles first, then plates only inside them (no plates on signs or road).
+mode = "vehicle_first"
+# Fewer vehicles per frame than a server: one packed 3x3 plate run per frame.
+max_vehicle_crops = 9
+crops_per_run = 9
+
+[stream]
+# 2-4 fps is enough at gates and slow roads; raise only if vehicles are missed.
+fps = 3.0
+# Skip the annotated copy: saves one JPEG encode + SD/SSD writes per event.
+save_annotated = false
+save_plate_crop = true
+jpeg_quality = 80
+# Evidence of unconfirmed reads costs storage; keep it unless the disk is tiny.
+save_unconfirmed_evidence = true
+
+[stream.motion]
+# The motion gate is what makes several cameras possible on a Pi: idle road =
+# one analysed frame per keepalive interval.
+enabled = true
+threshold = 0.004
+pixel_delta = 18
+keepalive_ms = 2000
+downscale_width = 160
+
+[stream.tracker]
+# One OCR attempt fewer per vehicle than the server default. Keys left out of
+# this table use the tracker defaults (deploy/anpr.example.toml), so the
+# server's min_vehicle_area_frac default is repeated here.
+max_ocr_per_track = 3
+min_vehicle_area_frac = 0.002
+
+[storage]
+# Keep data on an SSD (USB 3 or Pi 5 NVMe) - SD cards wear out with evidence writes.
+data_dir = "/var/lib/anpr"
+retention_days = 14
+max_evidence_gb = 8
+# Automatic database copy into /var/lib/anpr/backups; few copies, to save space.
+backup_every_hours = 24
+backup_keep = 2
+
+# Cameras: use a stream whose resolution still gives >= 100 px plate width;
+# prefer a 720p/1080p H.264 stream at 10-12 fps over a 4 MP / 25 fps main stream
+# (software decoding cost scales with resolution x camera fps). Always set an
+# ROI: the detector only looks inside it. See docs/CAMERAS.md and README.md.
+#
+#[[cameras]]
+#id = "gate1"
+#name = "Main gate"
+#url = "rtsp://anpr:CHANGE_ME@192.168.1.20:554/Streaming/Channels/102"
+#fps = 3
+#roi = [0.0, 0.3, 1.0, 1.0]
+#rtsp_transport = "tcp"
+#hwaccel = "v4l2m2m"     # Pi 4 + H.264 only (hardware decoder); omit on a Pi 5

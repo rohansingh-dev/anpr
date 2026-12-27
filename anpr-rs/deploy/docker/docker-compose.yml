@@ -1,0 +1,85 @@
+# ANPR + Caddy (automatic HTTPS) - single-host production stack.
+#
+#   cd deploy/docker
+#   cp .env.example .env            # set ANPR_DOMAIN, ANPR_API_KEYS, ANPR_MODELS_DIR
+#   mkdir -p models && cp /path/to/*.onnx /path/to/*_charset.txt /path/to/*.json models/
+#                                   # *.json = plate verifier threshold (plate_verifier.json);
+#                                   # without it the verifier falls back to 0.5
+#   docker compose up -d --build    # first start: Caddy obtains the certificate
+#   docker compose logs -f anpr
+#
+# Public entry point: https://$ANPR_DOMAIN  (Caddy, ports 80/443).
+# The anpr container is NOT published on the host; only Caddy reaches it on the
+# internal network. For direct LAN access without Caddy, uncomment `ports:`.
+# Docker publishes ports through iptables and bypasses ufw rules - see
+# docs/DEPLOYMENT.md (firewall).
+
+name: anpr
+
+services:
+  anpr:
+    image: ${ANPR_IMAGE:-anpr:latest}
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    restart: unless-stopped
+    environment:
+      ANPR_LOG: ${ANPR_LOG:-info}
+      ANPR_API_KEYS: ${ANPR_API_KEYS:-}
+      ANPR_SERVER_PUBLIC_BASE_URL: https://${ANPR_DOMAIN:?set ANPR_DOMAIN in .env}
+    volumes:
+      - anpr-data:/data
+      - ${ANPR_MODELS_DIR:-./models}:/models:ro
+      - ./anpr.toml:/etc/anpr/anpr.toml:ro
+    expose:
+      - "8090"
+    # ports:
+    #   - "192.168.1.10:8090:8090"   # bind to one LAN address, never 0.0.0.0 on a public host
+    # USB / V4L2 camera (Linux host):
+    # devices:
+    #   - /dev/video0:/dev/video0
+    # group_add:
+    #   - video
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      anpr:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"   # HTTP/3
+    environment:
+      ANPR_DOMAIN: ${ANPR_DOMAIN:?set ANPR_DOMAIN in .env}
+      ANPR_UPSTREAM: anpr:8090
+    volumes:
+      - ../caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data        # certificates + ACME account: keep this volume
+      - caddy-config:/config
+    cap_add:
+      - NET_ADMIN               # larger UDP buffers for HTTP/3
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+volumes:
+  anpr-data:
+  caddy-data:
+  caddy-config:

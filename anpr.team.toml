@@ -1,0 +1,131 @@
+# ANPR service configuration. Every key is optional; defaults are shown.
+# Environment overrides: ANPR_SERVER_HOST, ANPR_SERVER_PORT, ANPR_SERVER_PUBLIC_BASE_URL,
+# ANPR_API_KEYS="k1,k2", ANPR_ENGINE_DEVICE, ANPR_MODELS_DETECTOR, ANPR_MODELS_OCR,
+# ANPR_MODELS_VERIFIER, ANPR_STORAGE_DATA_DIR. Relative paths are relative to this file.
+
+[server]
+host = "127.0.0.1"              # 0.0.0.0 = reachable on every interface / IP; 127.0.0.1 = this machine only
+port = 8090
+public_base_url = ""          # e.g. "https://anpr.example.com" when a domain / reverse proxy fronts the service
+cors_origins = ["*"]
+max_body_mb = 25
+tls_cert = ""                 # built-in HTTPS (PEM files); usually terminate TLS in Caddy / nginx instead
+tls_key = ""
+allow_image_url = true        # /v1/detect may fetch {"image_url": ...}
+allow_private_image_url = false  # SSRF guard: image_url may not reach 127.x / 10.x / 192.168.x / 169.254.x ...
+max_parallel = 0              # pictures sent to the API that are analysed at the same time; 0 = by CPU cores
+max_queue = 64                # pictures that may wait for their turn; more are answered with 503 "busy"
+
+[auth]
+enabled = true
+api_keys = []                 # empty: a key is generated into data/api_key.txt on first start
+metrics_public = false
+media_public = false
+
+[engine]
+device = "auto"               # auto | cpu | directml[:N] | cuda[:N] ... (GPU needs a build with that feature)
+intra_threads = 0             # 0 = all cores
+sessions_per_model = 0        # 0 = auto (1 on CPU, 2 on GPU)
+
+[models]
+# Two stages (detect.mode = "vehicle_first"): vehicles are found first, then plates are
+# searched ONLY inside the vehicles, so signs, shirts, walls and road texture can never
+# become a plate.
+vehicle_detector = "models/anpr_veh7_n.onnx"  # stage 1: car/motorcycle/auto_rickshaw/tempo/truck/bus/bicycle
+                                              # (Raspberry Pi: models/anpr_veh7_n_416.onnx; a COCO model
+                                              #  such as models/vehicle_coco640.onnx also works, COCO types only)
+detector = "models/plate_yolo11s.onnx"        # stage 2: plate detector, run on the vehicle crops
+vehicle_typer = ""                            # full_frame mode with a 2-class plate/vehicle detector only (COCO model)
+ocr = "models/plate_ocr_lite.onnx"       # fast (~4 ms CPU), gives no number on unreadable plates; most precise on
+                                         # field data. models/anpr_ocr_nrtr.onnx = large PP-OCRv5 (GPU recommended)
+ocr_charset = ""                         # NRTR/CTC charset file; empty = <model>_charset.txt
+verifier = "models/plate_verifier.onnx"  # rejects non-plate boxes before OCR (strongly recommended)
+color = ""                               # optional colour classifier; empty = HSV heuristic
+person_detector = "models/vehicle_coco640.onnx"  # COCO model with a person class: removes "vehicles" that are
+                                                 # really a person (the 7-class model has no person class)
+
+[detect]
+mode = "vehicle_first"     # "full_frame" = one pass over the whole frame (close-up gate cameras
+                           # where the vehicle is not fully in view)
+plate_conf = 0.35
+vehicle_conf = 0.40
+iou = 0.45
+max_vehicle_crops = 18     # vehicles searched for plates per frame, largest first (Pi: 9)
+min_vehicle_px = 40        # vehicles smaller than this (shorter side, pixels) are skipped
+crop_margin = 0.08         # margin around each vehicle box
+crops_per_run = 9          # vehicle crops packed into ONE plate-detector run (1, 4 or 9)
+max_crop_upscale = 3.0     # small far vehicles are enlarged at most this much
+max_vehicle_area_frac = 0.6  # vehicle boxes bigger than this share of the frame are fog / glare ghosts ...
+big_vehicle_conf = 0.8       # ... unless the detector is at least this sure (1.0 above = off)
+
+# False-positive defence (see docs/ACCURACY.md)
+[gate]
+min_plate_w = 24.0
+min_plate_h = 8.0
+min_aspect = 0.25
+max_aspect = 8.0
+use_verifier = true
+# verifier_threshold = 0.55           # default: the value stored next to the model
+require_vehicle = false               # per camera override: overview cameras -> true
+min_ocr_conf = 0.50
+min_char_prob = 0.50                  # weakest character; 0.3 lets blurred plates through
+require_valid_format = true
+min_motion = 0.02                     # live streams: plate area must overlap recent motion
+static_zones = true                   # live streams: learn + ignore spots that never move
+confirm_min_support = 2               # confirmed = >= 2 agreeing accepted reads ...
+confirm_single_conf = 0.97            # ... or one near-certain read (the fast OCR never gets there)
+confirm_single_verifier = 0.90        #     on a verified plate linked to a vehicle
+confirm_require_moved_or_vehicle = true  # agreeing reads must come from a plate that moved or sits on a vehicle
+                                         # (kills the same hallucination read every frame off a static texture)
+
+[static_zones]
+iou = 0.6
+min_hits = 15
+min_duration_ms = 45000
+expire_ms = 600000
+
+[stream]
+fps = 6.0
+save_annotated = true
+save_plate_crop = true
+save_unconfirmed_evidence = true
+jpeg_quality = 85
+ffmpeg_path = "ffmpeg"
+preview = true
+
+[stream.motion]
+enabled = true
+threshold = 0.004
+pixel_delta = 18
+keepalive_ms = 2000
+downscale_width = 160
+
+[stream.tracker]
+iou_match = 0.25
+max_missed_ms = 1500
+min_hits = 2
+max_ocr_per_track = 4
+dedupe_window_ms = 30000
+emit_without_plate = true
+min_vehicle_area_frac = 0.002
+single_hit_conf = 1.01        # off: one-frame glimpses were saved early, without a plate (every frame is analysed now)
+
+[storage]
+data_dir = "data"
+retention_days = 30           # this and the values below can be changed in the dashboard, which then wins over this file
+max_evidence_gb = 50
+backup_every_hours = 24       # automatic copy of the database into <data_dir>/backups; 0 = off
+backup_keep = 7               # automatic copies kept; 0 = all
+
+# [[webhooks]]
+# url = "https://example.com/anpr-hook"
+# secret = "change-me"                 # X-ANPR-Signature: sha256=HMAC(secret, "<ts>.<body>")
+# events = ["plate", "alert"]          # plate = confirmed plate events, alert = watchlist hits
+
+# [[cameras]]
+# id = "gate1"
+# name = "Main gate"
+# url = "rtsp://user:pass@192.168.1.20:554/Streaming/Channels/101"
+# fps = 6
+# roi = [0.0, 0.25, 1.0, 1.0]
+# require_vehicle = false              # true for wide overview cameras

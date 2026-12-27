@@ -1,0 +1,18 @@
+[package]
+name = "anpr-camera"
+description = "Camera ingestion via ffmpeg (RTSP/HTTP/file/webcam) with reconnect, fps control and motion gating"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+crossbeam-channel.workspace = true
+serde_json.workspace = true

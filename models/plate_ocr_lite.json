@@ -1,0 +1,124 @@
+{
+ "what": "numbers that were never in any training list; every car counts once; right = share of the accepted numbers that are correct",
+ "model": {
+  "d": 160,
+  "width": 1.5,
+  "cut": 0.7,
+  "steps": 0,
+  "from": {
+   "d": 160,
+   "width": 1.5,
+   "cut": 0.5,
+   "steps": 12000,
+   "from": {
+    "d": 160,
+    "width": 1.5,
+    "scale": 1.0,
+    "steps": 8000
+   }
+  }
+ },
+ "onnx_vs_torch": 2.980232238769531e-07,
+ "dev": {
+  "cars": 185,
+  "plates": {
+   "as photographed": {
+    "exact": 0.8514,
+    "accepted": 0.8054,
+    "right": 0.9732
+   },
+   "90 px": {
+    "exact": 0.8108,
+    "accepted": 0.7351,
+    "right": 0.9669
+   },
+   "70 px": {
+    "exact": 0.7527,
+    "accepted": 0.6878,
+    "right": 0.9568
+   },
+   "55 px": {
+    "exact": 0.6469,
+    "accepted": 0.5732,
+    "right": 0.9904
+   },
+   "45 px": {
+    "exact": 0.4565,
+    "accepted": 0.4304,
+    "right": 0.9192
+   }
+  },
+  "silent": {
+   "road plate, unreadable": {
+    "pictures": 436,
+    "given_a_number": 0,
+    "no_text": 0.8945
+   },
+   "not a plate": {
+    "pictures": 447,
+    "given_a_number": 0,
+    "no_text": 0.9732
+   },
+   "plate blurred on purpose": {
+    "pictures": 282,
+    "given_a_number": 0,
+    "no_text": 0.9929
+   }
+  }
+ },
+ "test": {
+  "cars": 357,
+  "plates": {
+   "as photographed": {
+    "exact": 0.8938,
+    "accepted": 0.8709,
+    "right": 0.9711
+   },
+   "90 px": {
+    "exact": 0.8759,
+    "accepted": 0.8498,
+    "right": 0.9624
+   },
+   "70 px": {
+    "exact": 0.8124,
+    "accepted": 0.7859,
+    "right": 0.9575
+   },
+   "55 px": {
+    "exact": 0.6576,
+    "accepted": 0.6339,
+    "right": 0.9428
+   },
+   "45 px": {
+    "exact": 0.4816,
+    "accepted": 0.4184,
+    "right": 0.9084
+   }
+  },
+  "silent": {
+   "road plate, unreadable": {
+    "pictures": 381,
+    "given_a_number": 0,
+    "no_text": 0.9029
+   },
+   "not a plate": {
+    "pictures": 661,
+    "given_a_number": 0,
+    "no_text": 0.9879
+   },
+   "plate blurred on purpose": {
+    "pictures": 286,
+    "given_a_number": 0,
+    "no_text": 0.9965
+   }
+  },
+  "field": {
+   "readable": 35,
+   "exact": 21,
+   "accepted": 22,
+   "accepted_right": 19,
+   "unreadable": 33,
+   "unreadable_given_a_number": 0
+  }
+ }
+}

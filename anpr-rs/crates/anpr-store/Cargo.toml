@@ -1,0 +1,29 @@
+[package]
+name = "anpr-store"
+description = "Event store (SQLite), evidence files, retention, watchlist and signed webhooks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+anpr-plate.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+parking_lot.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+# reqwest is built with `rustls-no-provider`: building a client without a process-wide
+# rustls crypto provider panics, so the dispatcher installs the ring provider when (and
+# only when) the host application has not installed one.
+rustls.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+hex.workspace = true

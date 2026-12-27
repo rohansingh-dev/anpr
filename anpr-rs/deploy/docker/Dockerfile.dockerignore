@@ -1,0 +1,16 @@
+# Build-context exclusions for deploy/docker/Dockerfile (BuildKit reads
+# <Dockerfile>.dockerignore next to the Dockerfile). Paths are relative to the
+# build context, i.e. the workspace root anpr-rs/.
+**/target
+**/.git
+**/.idea
+**/.vscode
+**/*.onnx
+**/*.log
+**/*.db
+**/*.db-wal
+**/*.db-shm
+deploy/docker/.env
+deploy/docker/models
+deploy/docker/data
+dist

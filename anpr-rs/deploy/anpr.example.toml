@@ -1,0 +1,457 @@
+# =============================================================================
+# anpr.toml - configuration for the `anpr` service (crate anpr-server)
+# =============================================================================
+#
+# Usage:   anpr serve -c /etc/anpr/anpr.toml     (validate first: anpr check -c ...)
+#          The config path can also come from the ANPR_CONFIG environment variable.
+#          Without -c / ANPR_CONFIG, ./anpr.toml is used when it exists, otherwise
+#          the built-in defaults.
+#
+# * Every key is optional; the value shown is the built-in default unless the
+#   comment says otherwise. Delete what you do not need.
+# * Key names are not spell-checked: an unknown key is silently ignored, so
+#   copy names from this file. Wrong value TYPES are rejected at start-up.
+# * Environment variables override these keys (handy for containers/secrets):
+#     ANPR_SERVER_HOST  ANPR_SERVER_PORT  ANPR_SERVER_PUBLIC_BASE_URL
+#     ANPR_SERVER_TLS_CERT  ANPR_SERVER_TLS_KEY  ANPR_SERVER_CORS_ORIGINS="a,b"
+#     ANPR_API_KEYS="key1,key2" (alias ANPR_AUTH_API_KEYS; REPLACES [auth] api_keys)
+#     ANPR_AUTH_ENABLED  ANPR_ENGINE_DEVICE  ANPR_ENGINE_INTRA_THREADS
+#     ANPR_MODELS_DETECTOR  ANPR_MODELS_OCR  ANPR_MODELS_VERIFIER
+#     ANPR_STORAGE_DATA_DIR
+#   Only the variables listed here are read; other keys can only be set in
+#   this file. Logging: ANPR_LOG (or --log), e.g. ANPR_LOG=info or
+#   ANPR_LOG="info,anpr_server=debug"; add --log-json for one JSON object per
+#   line; set NO_COLOR=1 when logs go to a file or journald.
+#   Keep secrets (API keys, webhook secrets) in an environment file or in a
+#   copy of this file that only root and the service account can read.
+# * Paths: model and TLS paths are resolved relative to THIS FILE's directory;
+#   `storage.data_dir` is resolved relative to the WORKING DIRECTORY of the
+#   process. Prefer absolute paths in production. The installers in deploy/
+#   rewrite `data_dir` and the `models/...` paths below to absolute paths when
+#   they create the config.
+# * ROIs marked "normalised" are fractions of the frame (0.0 .. 1.0) as
+#   [x1, y1, x2, y2]; times are milliseconds.
+#
+# Reference: docs/DEPLOYMENT.md, docs/API.md, docs/CAMERAS.md
+# =============================================================================
+
+
+# -----------------------------------------------------------------------------
+[server]
+# -----------------------------------------------------------------------------
+# Bind address: an IP literal or a resolvable host name.
+#   "0.0.0.0"       all IPv4 interfaces (rely on the host firewall)
+#   "127.0.0.1"     local only - use this when Caddy/nginx runs on the same host
+#   "192.168.1.10"  one specific interface (e.g. office LAN but not camera VLAN);
+#                   the address must exist at start-up or the bind fails (the
+#                   service manager then keeps retrying)
+#   "[::]"          IPv6 literals need brackets ("[::]", "[fd00::10]"). On Linux
+#                   "[::]" usually accepts IPv4 too; on Windows it is IPv6 only.
+host = "0.0.0.0"
+
+# TCP port for HTTP (API, dashboard, MJPEG, SSE, /metrics).
+port = 8090
+
+# Externally reachable base URL, WITHOUT a trailing slash, e.g.
+# "https://anpr.example.com" when the service sits behind a reverse proxy or a
+# domain. When set, image URLs in events, SSE and webhooks are absolute
+# (https://anpr.example.com/media/...) and GET /v1 reports it as base_url; when
+# empty, image URLs are root-relative (/media/...), which webhook receivers
+# cannot fetch on their own. Must start with http:// or https://.
+public_base_url = ""
+
+# Browser origins allowed to call the API cross-origin (CORS). "*" allows any
+# origin. Auth uses headers, not cookies, so "*" is not a CSRF risk by itself,
+# but in production list the origins of your own web apps:
+#   cors_origins = ["https://ops.example.com"]
+# An empty list sends no CORS headers (same-origin only).
+cors_origins = ["*"]
+
+# Maximum request body in MB (1-512; image uploads to /v1/detect). Base64 JSON
+# uploads are ~33 % larger than the image itself. Keep the reverse proxy limit
+# (Caddy request_body / nginx client_max_body_size) in sync.
+max_body_mb = 25
+
+# Optional built-in HTTPS (PEM certificate chain + private key; set both or
+# neither). Usually leave empty and terminate TLS in Caddy or nginx (automatic
+# Let's Encrypt certificates and renewal). The files are read once at start-up:
+# restart the service after renewing them.
+tls_cert = ""
+tls_key = ""
+
+# Allow `image_url` in POST /v1/detect: the SERVER then downloads the URL
+# (http/https only, 5 s connect + 15 s total timeout, 40 MB cap, redirects are
+# not followed). Set false when clients always upload the image themselves.
+allow_image_url = true
+
+# SSRF guard: image_url may not point to loopback, private (10/8, 172.16/12,
+# 192.168/16, fc00::/7), link-local (169.254/16 incl. cloud metadata, fe80::/10),
+# CGNAT or other non-public addresses. Set true only when the images come from
+# an internal NVR/VMS and every API key holder is trusted. For keys of companies
+# (made in the dashboard) the company's "same local network" switch decides instead.
+allow_private_image_url = false
+
+# Pictures sent to the API (/v1/detect, /v1/live) that are analysed at the same
+# time; 0 = by the number of CPU cores (2-16).
+max_parallel = 0
+
+# Pictures that may wait for their turn. When the queue is full, further ones are
+# answered with 503 "busy" and Retry-After. One company can take at most half of
+# all places.
+max_queue = 64
+
+
+# -----------------------------------------------------------------------------
+[auth]
+# -----------------------------------------------------------------------------
+# Require an API key on every route except GET /, /index.html, GET /v1/health,
+# GET /v1/ready and CORS preflight (OPTIONS) requests. Clients send
+# `X-API-Key: <key>` or `Authorization: Bearer <key>`; GET requests may use
+# `?api_key=<key>` instead (browsers cannot set headers for <img>, MJPEG and
+# EventSource). Disable only on an isolated test bench.
+enabled = true
+
+# Accepted keys (every key has the same, full access). Prefer the environment
+# variable ANPR_API_KEYS="k1,k2" from a root-owned env file (it replaces this
+# list). If no key is configured anywhere, one is generated on first start into
+# <data_dir>/api_key.txt and reused afterwards. Generate keys with
+# `anpr gen-key` (or `openssl rand -hex 32`); use letters, digits, "-" and "_"
+# only so keys survive URLs. Keys are read at start-up. Rotation: add the new
+# key next to the old one, restart, move clients, remove the old key, restart.
+api_keys = []
+
+# Serve /metrics without a key (only do this when the port is firewalled or the
+# reverse proxy restricts /metrics to your monitoring network).
+metrics_public = false
+
+# Serve evidence images (/media/...) without a key. Keep false: plate photos
+# are personal data.
+media_public = false
+
+
+# -----------------------------------------------------------------------------
+[engine]
+# -----------------------------------------------------------------------------
+# Inference device / ONNX Runtime execution provider:
+#   auto | cpu | directml[:N] | cuda[:N] | tensorrt[:N] | openvino[:CPU|GPU|NPU]
+#   | xnnpack | coreml
+# GPU providers need a binary built with the matching cargo feature (e.g.
+# --features cuda); `anpr check` lists the providers compiled in. If the
+# requested provider is unavailable the model falls back to CPU and a warning
+# is logged. "auto" tries the compiled-in providers, then CPU.
+# Raspberry Pi and other small ARM boards: "cpu".
+device = "auto"
+
+# ONNX Runtime intra-op threads per session. 0 = ONNX Runtime default (all
+# physical cores). On small boxes leave one core for ffmpeg decoding, e.g. 3
+# on a 4-core Raspberry Pi.
+intra_threads = 0
+
+# Sessions per model = concurrent inferences per model. 0 = auto (1 on CPU,
+# 2 on GPU). More sessions use more memory.
+sessions_per_model = 0
+
+
+# -----------------------------------------------------------------------------
+[models]
+# -----------------------------------------------------------------------------
+# File names below are the built-in defaults; release bundles may ship other
+# names (look in the bundle's models/ folder and point these keys at them).
+# Every model's input size is read from its ONNX file.
+#
+# Two stages ([detect] mode = "vehicle_first"): the vehicle detector finds the
+# vehicles, then the plate detector searches ONLY inside them, so signboards,
+# shirts, walls and road texture can never become a plate.
+#
+# Stage 1, vehicles: the Indian 7-class model (car, motorcycle, auto_rickshaw,
+# tempo, truck, bus, bicycle). Raspberry Pi: models/anpr_veh7_n_416.onnx.
+# A COCO model (e.g. models/vehicle_coco640.onnx) also works, with COCO types.
+# Empty: vehicles come from the plate detector's own vehicle class.
+vehicle_detector = "models/anpr_veh7_n.onnx"
+
+# Stage 2, plates: run on the vehicle crops (and over the whole frame in
+# full_frame mode). Raspberry Pi: models/plate_yolo11n.onnx.
+detector = "models/plate_yolo11s.onnx"
+
+# Optional COCO vehicle typer: types the untyped "vehicle" boxes of a 2-class
+# plate/vehicle detector when no typed vehicle_detector is set. Not loaded when
+# vehicle_detector has vehicle types.
+vehicle_typer = ""
+
+# Plate OCR model. plate_ocr_lite: 1.4 M parameters, a few ms per plate on a
+# CPU, gives no number on unreadable plates instead of inventing one.
+# models/anpr_ocr_nrtr.onnx: the large PP-OCRv5 model (GPU recommended).
+# A CTC/NRTR model's character set file defaults to <model stem>_charset.txt
+# next to the model; set ocr_charset only to use a file with another name.
+# OCR models that embed their charset ignore it.
+ocr = "models/plate_ocr_lite.onnx"
+ocr_charset = ""
+
+# Plate verifier: rejects boxes that are not plates (signboards, stickers,
+# road texture) before OCR. Strongly recommended; empty disables it. Its
+# operating threshold is read from <model>.json next to the model
+# (plate_verifier.json); override with [gate] verifier_threshold.
+verifier = "models/plate_verifier.onnx"
+
+# Optional vehicle colour classifier (ONNX). Empty = built-in HSV heuristic.
+color = ""
+
+
+# -----------------------------------------------------------------------------
+[detect]
+# -----------------------------------------------------------------------------
+# Detector confidence thresholds (0..1). Lower = more recall, more false boxes
+# (the [gate] below removes most false plates).
+plate_conf = 0.35
+vehicle_conf = 0.40
+
+# Non-maximum-suppression IoU threshold.
+iou = 0.45
+
+# How plates are searched. "vehicle_first": vehicles first, then plates only
+# inside them (overview / road cameras; small far vehicles are enlarged).
+# "full_frame": one pass over the whole frame (close-up gate cameras where the
+# plate fills the view). Cameras can override it with "detect_mode".
+mode = "vehicle_first"
+
+# vehicle_first only:
+max_vehicle_crops = 18   # vehicles searched per frame, largest first (Pi: 9)
+min_vehicle_px = 40.0    # skip vehicles whose shorter side is smaller (pixels)
+crop_margin = 0.08       # margin around each vehicle box (fraction per side)
+crops_per_run = 9        # vehicle crops packed into one plate-detector run (1, 4 or 9)
+max_crop_upscale = 3.0   # small far vehicles are enlarged at most this much
+
+# The interface spec also lists min_plate_w / min_plate_h here; this server
+# reads them from [gate] below.
+
+
+# -----------------------------------------------------------------------------
+[gate]
+# -----------------------------------------------------------------------------
+# False-positive defence applied to every plate candidate, and the rule for
+# when a live plate counts as "confirmed". Only confirmed plates fire
+# `plate`/`alert` SSE events and webhooks; the others are stored with
+# plate_status "unconfirmed" (SSE event `vehicle`).
+min_plate_w = 24.0              # minimum plate box size in ORIGINAL frame pixels
+min_plate_h = 8.0
+min_aspect = 0.25               # allowed width/height range of a plate box
+max_aspect = 8.0
+use_verifier = true             # use [models] verifier when loaded
+#verifier_threshold = 0.55      # default: the value stored next to the model
+require_vehicle = false         # plate centre must lie inside a detected vehicle;
+                                # true for wide overview cameras, false for gate
+                                # cameras where the vehicle fills the frame
+                                # (per-camera override: require_vehicle)
+min_ocr_conf = 0.50             # OCR acceptance: calibrated confidence ...
+min_char_prob = 0.50            # ... and weakest character probability (lower
+                                # values, e.g. 0.3, let blurred plates through
+                                # with wrong characters)
+require_valid_format = true     # only Indian formats (standard, BH, temporary,
+                                # trade, diplomatic, military, legacy) are accepted
+min_motion = 0.02               # live: fraction of the plate area with recent motion
+                                # (0 disables; per-camera override: min_motion)
+static_zones = true             # live: learn and ignore plate-like spots that never move
+                                # (per-camera override: static_zones)
+confirm_min_support = 2         # confirmed = this many agreeing accepted reads ...
+confirm_single_conf = 0.97      # ... or one read at least this confident (the fast
+                                #     OCR never gets there: always two reads)
+confirm_single_verifier = 0.90  #     on a verified plate linked to a vehicle
+confirm_require_moved_or_vehicle = true  # agreeing reads only confirm a plate that moved
+                                         # or sits on a detected vehicle (a static sign
+                                         # read the same way every frame never confirms)
+
+
+# -----------------------------------------------------------------------------
+[static_zones]
+# -----------------------------------------------------------------------------
+# Learning of static false-positive spots (used when gate.static_zones = true).
+# Zones live in memory per running camera; a restart forgets them.
+iou = 0.6                       # same spot = IoU above this
+min_hits = 15                   # a spot seen this often ...
+min_duration_ms = 45000         # ... over at least this long becomes static
+expire_ms = 600000              # forget a zone after this long without a hit
+max_zones = 256
+
+
+# -----------------------------------------------------------------------------
+[stream]
+# -----------------------------------------------------------------------------
+# Default analysis frames per second per camera (a camera's own `fps` wins).
+# 4-6 fps is enough for ANPR; more only burns CPU. Raspberry Pi: 2-4.
+fps = 6.0
+
+# Evidence written with each event: the full frame always; an annotated copy
+# (boxes + labels) and plate/vehicle crops when enabled.
+save_annotated = true
+save_plate_crop = true
+
+# Also keep evidence for events whose plate was not confirmed.
+save_unconfirmed_evidence = true
+
+# JPEG quality for evidence images (1-100).
+jpeg_quality = 85
+
+# ffmpeg executable for live cameras (ffprobe is expected next to it). Use an
+# absolute path when ffmpeg is not on the service's PATH.
+ffmpeg_path = "ffmpeg"
+
+# Keep the last analysed frame for the live preview (frame.jpg / MJPEG).
+preview = true
+
+# The interface spec also lists `inference_workers` (0 = auto). This server
+# runs one analysis thread per camera and shares the model sessions
+# ([engine] sessions_per_model), so the key is not read.
+
+# Motion gate: frames without motion inside the camera ROI are skipped before
+# inference (large CPU saving on quiet roads and gates).
+[stream.motion]
+enabled = true
+threshold = 0.004        # fraction of changed grid cells that counts as motion
+pixel_delta = 18         # per-pixel luminance change (0-255) that counts as changed
+keepalive_ms = 2000      # analyse at least one frame this often even without motion
+downscale_width = 160    # width of the grey thumbnail used for the motion check
+
+# Tracker / OCR scheduling / event emission (anpr_track::TrackerConfig).
+# Defaults suit most sites; change only with a reason. Keys left out of this
+# table fall back to the tracker's own defaults (listed here). The server
+# default for min_vehicle_area_frac is 0.002 (the tracker's own is 0.0), so
+# keep that key when you add this table.
+[stream.tracker]
+iou_match = 0.25               # IoU needed to continue a track
+low_conf = 0.15                # second-stage (ByteTrack-style) association threshold
+max_missed_ms = 1500           # a track ends after being unseen this long
+min_hits = 2                   # frames before a track may emit an event
+max_ocr_per_track = 4          # OCR budget per vehicle
+min_plate_quality = 0.15       # never OCR plate crops below this quality (0..1)
+confident_score = 0.85         # early emit when the vote score reaches this
+dedupe_window_ms = 30000       # same plate on the same camera within this window = one event
+max_track_age_ms = 120000      # force-close very long tracks (parked vehicles)
+emit_without_plate = true      # vehicles without a readable plate still emit (plate = null)
+min_vehicle_area_frac = 0.002  # ignore tiny vehicles for no-plate events (fraction of frame area)
+high_conf = 0.30               # detections at/above this start tracks (first association pass);
+                               # keep it at or below [detect] plate_conf / vehicle_conf
+min_missed_frames = 2          # analysed frames a track must be missed in before it can end
+single_read_conf = 0.97        # one accepted read this confident can make a vote confident
+reread_interval_ms = 1000      # re-read a plate with < 2 supporting reads this long after the
+                               # previous attempt (0 disables)
+verify_interval_ms = 0         # identity check (0 = off): re-read an established plate at this
+                               # interval (e.g. 3000) to notice a track that jumped to another
+                               # vehicle; the interval doubles while the reads agree
+
+
+# -----------------------------------------------------------------------------
+[storage]
+# -----------------------------------------------------------------------------
+# Data directory: SQLite database (anpr.db + anpr.db-wal/-shm), evidence/
+# JPEGs, generated api_key.txt. Must be writable by the service user. Put it
+# on an SSD rather than an SD card on edge devices. Back it up (see
+# docs/DEPLOYMENT.md, "Backups").
+data_dir = "data"
+
+# This and the values below can also be changed in the dashboard (Database).
+# Values changed there are kept in the database and win over this file.
+
+# Delete events and evidence older than this many days (checked at start-up
+# and then hourly).
+retention_days = 30
+
+# Evidence size cap in GB; the oldest files are purged first when exceeded.
+max_evidence_gb = 50
+
+# Hours between automatic copies of the database into <data_dir>/backups;
+# 0 = off. Pictures are not part of them. The copies are on the same disk: also
+# copy them to another machine (see docs/DEPLOYMENT.md, "Backups").
+backup_every_hours = 24
+
+# Automatic copies kept; the oldest are deleted first. 0 = keep all.
+backup_keep = 7
+
+
+# -----------------------------------------------------------------------------
+# Webhooks (repeat the [[webhooks]] block for several receivers)
+# -----------------------------------------------------------------------------
+# Every delivery is a JSON POST (the event JSON, see docs/API.md) with headers
+#   X-ANPR-Event: plate | alert | test
+#   X-ANPR-Delivery: dlv_<32 hex>   (same on every retry: use it to de-duplicate)
+#   X-ANPR-Timestamp: <epoch ms of this attempt; every retry is signed again>
+#   X-ANPR-Signature: sha256=<hex HMAC-SHA256(secret, "<timestamp>.<raw body>")>
+#                     (only when `secret` is set)
+#   X-ANPR-Attempt: 1, 2, ...
+# `plate` = a confirmed plate event; `alert` = a confirmed plate that matched
+# the watchlist (sent in addition to `plate`); `test` = POST /v1/webhooks/test
+# (always sent to every endpoint, whatever its filters). Camera state changes
+# are published on the SSE stream only, not as webhooks.
+# A 2xx response completes a delivery; anything else (also redirects, which
+# are not followed) is retried after 2 s, 4 s, 8 s, ... (capped at 1 h) until
+# max_attempts, then the delivery is marked dead. Deliveries are queued in the
+# database and survive restarts; deliveries queued for a URL that is no longer
+# configured are marked dead at the next start.
+# Receiver code with signature verification: docs/API.md.
+#
+#[[webhooks]]
+#url = "https://erp.example.com/hooks/anpr"
+#secret = "replace-with-a-long-random-secret"   # e.g. `openssl rand -hex 32`
+#events = ["plate", "alert"]                    # empty or ["*"] = all kinds
+#cameras = []                                   # empty or ["*"] = all cameras
+#timeout_ms = 5000                              # per attempt
+#max_attempts = 10                              # about 17 minutes of retries
+#reach = "any"                                  # "lan": never this machine itself; "public": no private networks
+#
+#[[webhooks]]
+#url = "https://security.example.com/anpr-alerts"
+#secret = "another-long-random-secret"
+#events = ["alert"]                             # watchlist hits only
+#cameras = ["gate1"]
+
+
+# -----------------------------------------------------------------------------
+# Cameras (repeat the [[cameras]] block per camera)
+# -----------------------------------------------------------------------------
+# Cameras can also be managed at runtime through the API (POST /v1/cameras);
+# all cameras are stored in the database. Cameras listed here are written to
+# the database at every start (this file wins for those ids); removing a block
+# here does NOT delete the camera - use DELETE /v1/cameras/{id}.
+#
+# URL patterns per vendor and recommended camera settings: docs/CAMERAS.md.
+# Percent-encode special characters in the user name/password (@ -> %40,
+# # -> %23, : -> %3A, / -> %2F, % -> %25, ? -> %3F) or, better, create a
+# dedicated view-only camera user with a long alphanumeric password. The API
+# never returns the password (URLs are masked).
+#
+# Supported URL forms: rtsp://, rtsps://, http(s):// (MJPEG/HLS), rtmp(s)://,
+# srt://, udp://, tcp://, a file path or file:// URL, "dshow://<name|index>"
+# (Windows webcam), "v4l2:///dev/video0" (Linux), "avfoundation://<index>"
+# (macOS) or a bare webcam index such as "0".
+#
+#[[cameras]]
+#id = "gate1"                      # 1-64 chars: A-Z a-z 0-9 - _ .
+#name = "Main gate - entry lane"
+#url = "rtsp://anpr:CHANGE_ME@192.168.1.20:554/Streaming/Channels/101"
+#enabled = true
+#fps = 6                           # analysis fps for this camera (0.2-30)
+#roi = [0.0, 0.25, 1.0, 1.0]       # normalised region of interest (skip sky/footpath);
+#                                  # the detector only looks inside it
+#
+# Optional per-camera settings:
+#width = 1280                      # rescale in ffmpeg; omit = native size (probed)
+#height = 720
+#rtsp_transport = "tcp"            # tcp (default, reliable) | udp | udp_multicast | http | https
+#                                  # | auto (TCP first, alternate after repeated failures)
+#hwaccel = "auto"                  # ffmpeg hardware decoding: auto | cuda | qsv | vaapi | d3d11va
+#                                  # | v4l2m2m (Raspberry Pi 4 H.264). Omit for software decoding;
+#                                  # if hardware decoding fails the camera falls back to software
+#require_vehicle = false           # overrides gate.require_vehicle
+#min_motion = 0.02                 # overrides gate.min_motion
+#static_zones = true               # overrides gate.static_zones
+#detect_mode = "full_frame"        # overrides detect.mode: "full_frame" for close-up gate
+#                                  # cameras where the plate fills the view
+#loop_file = false                 # file sources: loop forever (testing)
+#realtime = true                   # file sources: read at native speed
+#motion = { enabled = true, threshold = 0.004, pixel_delta = 18, keepalive_ms = 2000, downscale_width = 160 }
+#
+#[[cameras]]
+#id = "exit1"
+#name = "Exit lane (Dahua / CP Plus)"
+#url = "rtsp://anpr:CHANGE_ME@192.168.1.21:554/cam/realmonitor?channel=1&subtype=0"
+#fps = 6
+#roi = [0.1, 0.3, 0.9, 1.0]

@@ -1,0 +1,15 @@
+[package]
+name = "anpr-track"
+description = "Multi-object tracking, best-shot selection and plate voting -> one event per vehicle"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+anpr-plate.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+# Config / event (de)serialisation tests.
+serde_json.workspace = true

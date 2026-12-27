@@ -1,0 +1,76 @@
+# anpr.toml for the container image (baked in at /etc/anpr/anpr.toml).
+# Mount your own copy over it to add cameras/webhooks (docker-compose.yml does).
+# All keys and their meaning: deploy/anpr.example.toml.
+# Secrets come from the environment: ANPR_API_KEYS. Other supported overrides
+# (list in deploy/anpr.example.toml): ANPR_SERVER_PUBLIC_BASE_URL,
+# ANPR_SERVER_PORT, ANPR_ENGINE_DEVICE, ANPR_MODELS_*, ANPR_LOG (log filter).
+
+[server]
+host = "0.0.0.0"            # inside the container; publish/proxy decides exposure
+port = 8090                 # change with the ANPR_SERVER_PORT env var (HEALTHCHECK uses it)
+public_base_url = ""        # set via ANPR_SERVER_PUBLIC_BASE_URL in docker-compose.yml
+cors_origins = ["*"]
+max_body_mb = 25
+allow_image_url = true      # the server downloads image_url for /v1/detect
+allow_private_image_url = false  # SSRF guard: no image_url to private/loopback addresses
+max_parallel = 0            # pictures sent to the API analysed at the same time; 0 = by CPU cores
+max_queue = 64              # pictures that may wait; more are answered with 503 "busy"
+
+[auth]
+enabled = true
+api_keys = []               # ANPR_API_KEYS; if unset a key is generated into /data/api_key.txt
+metrics_public = false
+media_public = false
+
+[engine]
+device = "cpu"              # CPU image; GPU builds need a different base image + cargo features
+intra_threads = 0
+sessions_per_model = 0
+
+[models]
+vehicle_detector = "/models/anpr_veh7_n.onnx"   # stage 1: vehicles (7 Indian types)
+detector = "/models/plate_yolo11s.onnx"          # stage 2: plates, searched inside the vehicles
+vehicle_typer = ""
+ocr = "/models/plate_ocr_lite.onnx"
+ocr_charset = ""            # default: <model>_charset.txt next to the model
+verifier = "/models/plate_verifier.onnx"
+color = ""
+
+[detect]
+plate_conf = 0.35
+vehicle_conf = 0.40
+iou = 0.45
+mode = "vehicle_first"      # "full_frame" for close-up gate cameras (or per camera: detect_mode)
+
+[stream]
+fps = 6.0
+save_annotated = true
+save_plate_crop = true
+jpeg_quality = 85
+ffmpeg_path = "ffmpeg"      # installed in the image
+
+[stream.motion]
+enabled = true
+threshold = 0.004
+pixel_delta = 18
+keepalive_ms = 2000
+downscale_width = 160
+
+[storage]
+data_dir = "/data"
+retention_days = 30         # this and the values below: values changed in the dashboard win
+max_evidence_gb = 50
+backup_every_hours = 24     # automatic database copy into /data/backups; 0 = off
+backup_keep = 7             # automatic copies kept
+
+#[[webhooks]]
+#url = "https://erp.example.com/hooks/anpr"
+#secret = "replace-with-a-long-random-secret"
+#events = ["plate", "alert"]
+
+#[[cameras]]
+#id = "gate1"
+#name = "Main gate"
+#url = "rtsp://anpr:CHANGE_ME@192.168.1.20:554/Streaming/Channels/101"
+#fps = 6
+#roi = [0.0, 0.25, 1.0, 1.0]

@@ -1,0 +1,1334 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>ANPR API for VMS developers</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='7' width='28' height='18' rx='3' fill='%23fff' stroke='%23111' stroke-width='2'/%3E%3Cpath fill='%231747a6' d='M3 8h5v16H3z'/%3E%3Cpath d='M11.5 13h3.5M11.5 19h3.5M18.5 13h6M18.5 19h6' stroke='%23111' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
+<script>
+/* Theme before the first paint; "anpr.theme" is shared with the dashboard. */
+(function () {
+  var t = null;
+  try { t = localStorage.getItem('anpr.theme'); } catch (e) { t = null; }
+  var dark = t === 'dark' || (t !== 'light' && !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches));
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+})();
+</script>
+<style>
+/* API guide: the same text as docs/VMS_API.md (change both together). One self-contained file,
+   no requests to anywhere. Colours and sizes are the design tokens of index.html. */
+:root{
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans","Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"Cascadia Mono","Cascadia Code","SF Mono",Menlo,Consolas,"DejaVu Sans Mono","Liberation Mono",monospace;
+  --fs-xs:.75rem;--fs-sm:.8125rem;--fs:.9375rem;--fs-md:1rem;--fs-lg:1.125rem;--fs-xl:1.375rem;
+  --r-sm:6px;--r:8px;--r-lg:12px;--top:56px;
+  color-scheme:light;
+  --bg:#f2f3f5;--surface:#fff;--surface-2:#f6f7f9;--surface-3:#eceef2;--border:#dde1e6;--border-strong:#c4cad3;
+  --text:#15181d;--text-2:#525a66;--text-3:#5f6876;
+  --accent:#1d5fd1;--accent-text:#1d5fd1;--accent-soft:#e8f0fd;--focus:#1d5fd1;--good:#0a6e1c;
+  --shell:#0f1b2d;--shell-line:#0f1b2d;--shell-text:#e9eef6;--shell-text-2:#b3c1d4;--shell-hover:rgba(255,255,255,.09);
+  --shadow:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.07);
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#0c0f13;--surface:#14181e;--surface-2:#1a1f26;--surface-3:#232a33;--border:#262d36;--border-strong:#38424e;
+  --text:#e7eaee;--text-2:#a2abb7;--text-3:#8c96a3;
+  --accent:#2563eb;--accent-text:#86b4ff;--accent-soft:rgba(59,116,240,.18);--focus:#6aa2ff;--good:#5fd068;
+  --shell:#0a1220;--shell-line:#1b2638;
+  --shadow:0 1px 2px rgba(0,0,0,.35);
+}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;scroll-padding-top:calc(var(--top) + 16px);scrollbar-color:var(--border-strong) transparent}
+body{margin:0;background:var(--bg);color:var(--text);font:400 var(--fs)/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+::selection{background:var(--accent);color:#fff}
+a{color:var(--accent-text);text-underline-offset:2px}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+[hidden]{display:none!important}
+.skip{position:absolute;left:12px;top:-60px;z-index:100;background:var(--accent);color:#fff;padding:8px 12px;border-radius:var(--r);text-decoration:none}
+.skip:focus{top:12px}
+.i{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+
+.topbar{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:16px;min-height:var(--top);padding:0 16px;background:var(--shell);color:var(--shell-text);border-bottom:1px solid var(--shell-line)}
+.topbar :focus-visible{outline-color:#9cc2ff}
+.brand{display:flex;align-items:center;gap:10px;font-weight:650;font-size:var(--fs-md);white-space:nowrap}
+.brand svg{display:block}
+.top-actions{margin-left:auto;display:flex;align-items:center;gap:6px}
+.top-actions a,.top-actions button{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 10px;border:0;border-radius:var(--r);background:transparent;color:var(--shell-text-2);font-size:.875rem;font-weight:550;text-decoration:none}
+.top-actions a:hover,.top-actions button:hover{background:var(--shell-hover);color:var(--shell-text)}
+
+.layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:32px;max-width:1180px;margin:0 auto;padding:24px 20px 64px;align-items:start}
+.toc{position:sticky;top:calc(var(--top) + 24px);font-size:.875rem}
+.toc summary{font-weight:650;padding:4px 10px;list-style:none}
+.toc summary::-webkit-details-marker{display:none}
+.toc ul{list-style:none;margin:6px 0 0;padding:0}
+.toc a{display:block;padding:5px 10px;border-radius:var(--r-sm);color:var(--text-2);text-decoration:none;line-height:1.4}
+.toc a:hover{background:var(--surface-3);color:var(--text)}
+.toc a[aria-current="true"]{background:var(--accent-soft);color:var(--accent-text);font-weight:600}
+
+main{min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);box-shadow:var(--shadow);padding:32px 40px 40px;overflow-wrap:break-word}
+main>p,main>ul,main>ol{max-width:46rem}
+h1,h2,h3{line-height:1.25;margin:0;letter-spacing:-.01em}
+h1{font-size:1.75rem;font-weight:680;margin-bottom:16px}
+h2{font-size:var(--fs-xl);font-weight:650;margin:48px 0 12px;padding-top:28px;border-top:1px solid var(--border)}
+h3{font-size:var(--fs-lg);font-weight:650;margin:28px 0 8px}
+p{margin:0 0 14px}
+ul,ol{margin:0 0 16px;padding-left:22px}
+li{margin:5px 0}
+li p{margin:8px 0}
+code{font-family:var(--mono);font-size:.875em;background:var(--surface-3);border-radius:4px;padding:.12em .35em}
+.table{overflow-x:auto;margin:0 0 18px;border:1px solid var(--border);border-radius:var(--r)}
+table{width:100%;border-collapse:collapse;font-size:.875rem}
+th{background:var(--surface-2);text-align:left;font-weight:600;color:var(--text-2);font-size:var(--fs-sm);padding:8px 12px;border-bottom:1px solid var(--border)}
+td{padding:8px 12px;border-bottom:1px solid var(--border);vertical-align:top}
+tr:last-child td{border-bottom:0}
+td:first-child{min-width:104px}
+
+.code,.tabs{border:1px solid var(--border);border-radius:var(--r);background:var(--surface-2);margin:0 0 18px;overflow:hidden}
+.bar{display:flex;align-items:center;gap:4px;min-height:38px;padding:0 6px 0 12px;border-bottom:1px solid var(--border);font-size:var(--fs-sm);color:var(--text-3)}
+.bar .name{font-family:var(--mono);font-size:var(--fs-xs);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.copy{margin-left:auto;display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 9px;border:0;border-radius:var(--r-sm);background:transparent;color:var(--text-2);font-size:var(--fs-sm);font-weight:550;white-space:nowrap}
+.copy:hover{background:var(--surface-3);color:var(--text)}
+.copy.done{color:var(--good)}
+.copy .i{width:15px;height:15px}
+pre{margin:0;padding:14px 16px;overflow:auto;font:400 var(--fs-sm)/1.55 var(--mono);tab-size:4}
+pre code{background:none;padding:0;font-size:inherit;border-radius:0}
+pre .c{color:var(--text-3)}
+.tabs .code{border:0;border-radius:0;margin:0}
+.tabs pre{max-height:min(70vh,640px)}
+.tablist{display:flex;gap:2px;padding:6px 6px 0;border-bottom:1px solid var(--border);overflow-x:auto;scrollbar-width:none}
+.tablist button{border:0;border-bottom:2px solid transparent;background:transparent;padding:7px 12px;color:var(--text-2);font-size:.875rem;font-weight:600;white-space:nowrap}
+.tablist button:hover{color:var(--text)}
+.tablist button:focus-visible{outline-offset:-2px}
+.tablist button[aria-selected="true"]{color:var(--accent-text);border-bottom-color:var(--accent-text)}
+
+@media (max-width:960px){
+  .layout{grid-template-columns:minmax(0,1fr);gap:16px;padding:16px 16px 48px}
+  .toc{position:static;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:8px}
+  .toc summary{cursor:pointer;min-height:36px;display:flex;align-items:center;justify-content:space-between}
+  .toc summary::after{content:"";width:8px;height:8px;margin-right:4px;border:solid var(--text-3);border-width:0 2px 2px 0;transform:rotate(45deg)}
+  .toc[open] summary::after{transform:rotate(225deg)}
+  .toc a{padding:8px 10px}
+}
+@media (max-width:640px){
+  .layout{padding:0 0 32px;gap:0}
+  .toc{margin:12px}
+  main{border-width:1px 0;border-radius:0;padding:24px 16px}
+  h1{font-size:1.5rem}
+  pre{padding:12px}
+  .top-actions{gap:0}
+  .table.three thead{display:none}   /* three columns do not fit: the last one goes below */
+  .table.three table,.table.three tbody{display:block}
+  .table.three tr{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;padding:10px 12px;border-bottom:1px solid var(--border)}
+  .table.three tr:last-child{border-bottom:0}
+  .table.three td{padding:0;border:0;min-width:0}
+  .table.three td:first-child{font-weight:650}
+  .table.three td:last-child{grid-column:1/-1}
+}
+@media print{
+  .topbar,.toc,.copy,.tablist{display:none}
+  .layout{display:block;padding:0}
+  main{border:0;box-shadow:none;padding:0}
+  .tabs pre{max-height:none}
+  pre{white-space:pre-wrap}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to the text</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="1.5"/><path d="M15.5 8.5V6A1.5 1.5 0 0 0 14 4.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></symbol>
+</svg>
+<header class="topbar">
+  <span class="brand"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="7" width="28" height="18" rx="3" fill="#fff" stroke="#111" stroke-width="1.6"/><path fill="#1747a6" d="M2.9 7.9h5v16.2h-5z"/><path d="M11.5 13h3.5M11.5 19h3.5M18.5 13h6M18.5 19h6" stroke="#111" stroke-width="2.2" stroke-linecap="round"/></svg>ANPR API</span>
+  <div class="top-actions">
+    <a href="https://anpr.example.com/v1/openapi.json">OpenAPI</a>
+    <button type="button" id="theme" aria-label="Switch between light and dark"><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg></button>
+  </div>
+</header>
+<div class="layout">
+<details class="toc" open>
+<summary>Contents</summary>
+<nav aria-label="Contents">
+<ul>
+<li><a href="#1-check-your-key">1. Check your key</a></li>
+<li><a href="#2-one-picture">2. One picture</a></li>
+<li><a href="#3-the-running-video-of-a-camera">3. The running video of a camera</a></li>
+<li><a href="#4-complete-programs">4. Complete programs</a></li>
+<li><a href="#5-cameras-the-server-reads-itself">5. Cameras the server reads itself</a></li>
+<li><a href="#6-getting-the-events">6. Getting the events</a></li>
+<li><a href="#7-errors">7. Errors</a></li>
+<li><a href="#8-limits">8. Limits</a></li>
+<li><a href="#9-what-makes-a-camera-good-for-number-plates">9. What makes a camera good for number plates</a></li>
+<li><a href="#10-all-calls">10. All calls</a></li>
+</ul>
+</nav>
+</details>
+<main id="content">
+<h1 id="anpr-api-for-vms-developers">ANPR API for VMS developers</h1>
+<p>This service reads Indian number plates. Your software sends pictures as JSON and gets the plates and vehicles back as JSON. You received two things from the operator of the service:</p>
+<ul>
+<li>the <strong>base URL</strong>, for example <code>https://anpr.example.com</code></li>
+<li>your <strong>API key</strong>, for example <code>anpr_0f3c...</code></li>
+</ul>
+<p>Every call needs the key in the header <code>X-API-Key: &lt;key&gt;</code> (<code>Authorization: Bearer &lt;key&gt;</code> works too). Keep it on your server or in your recorder software, never in a web page. Over the internet use only an <code>https://</code> address, because the key travels with every call.</p>
+<p>There are three ways to use the service:</p>
+<div class="table"><table>
+<thead><tr><th>You have</th><th>Use</th></tr></thead>
+<tbody>
+<tr><td>single pictures</td><td><a href="#2-one-picture"><code>POST /v1/detect</code></a></td></tr>
+<tr><td>the running video of a camera in your VMS</td><td><a href="#3-the-running-video-of-a-camera"><code>POST /v1/live</code></a>, picture by picture. <strong>This is the usual way for a VMS.</strong></td></tr>
+<tr><td>a camera the ANPR server can reach itself</td><td><a href="#5-cameras-the-server-reads-itself"><code>POST /v1/cameras</code></a> with its stream address</td></tr>
+</tbody></table></div>
+<p>The machine-readable description (OpenAPI 3.1) is at <a href="https://anpr.example.com/v1/openapi.json"><code>https://anpr.example.com/v1/openapi.json</code></a>.</p>
+<h2 id="1-check-your-key">1. Check your key</h2>
+<div class="code"><div class="bar"><span class="name">Shell</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code><span class="c"># your base URL and your API key</span>
+export ANPR_URL="https://anpr.example.com"
+export ANPR_KEY="anpr_..."
+
+curl -s -H "X-API-Key: $ANPR_KEY" "$ANPR_URL/v1/me"</code></pre></div>
+<div class="code"><div class="bar"><span class="name">JSON</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>{
+  "ok": true,
+  "role": "company",
+  "company": {"id": "acme", "name": "Acme Vision"},
+  "key": {"id": "key_5b1f0c", "name": "Main"},
+  "base_url": "https://anpr.example.com",
+  "docs_url": "https://anpr.example.com/docs",
+  "limits": {"requests_per_minute": 1200, "images_per_day": 0, "max_cameras": 4, "expires_ms": null},
+  "today": {"requests": 5210, "images": 5180, "plates": 412, "errors": 3}
+}</code></pre></div>
+<p><code>limits</code> is what the operator has set for you; <code>0</code> means no limit. <code>company.id</code> is the beginning of all your camera names: you send <code>gate-1</code>, answers contain <code>acme.gate-1</code>. Both forms are accepted everywhere, and you only ever see your own cameras, events and pictures.</p>
+<h2 id="2-one-picture">2. One picture</h2>
+<p><code>POST /v1/detect</code> with a JPEG or PNG as base64:</p>
+<div class="code"><div class="bar"><span class="name">JSON</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>{"image_base64": "/9j/4AAQSkZJRgABAQ...", "detail": false}</code></pre></div>
+<p>Answer:</p>
+<div class="code"><div class="bar"><span class="name">JSON</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>{
+  "ok": true,
+  "results": [
+    {
+      "plate": "KA05MN1234", "status": "read", "confidence": 0.97,
+      "state": "KA", "state_name": "Karnataka",
+      "plate_box": [812, 640, 1010, 702],
+      "vehicle": "car", "vehicle_confidence": 0.93, "color": "white",
+      "vehicle_box": [601, 300, 1204, 760]
+    }
+  ],
+  "image": null,
+  "timing_ms": {"decode": 6.2, "detect": 48.0, "verify": 2.9, "ocr": 38.5, "total": 101.7}
+}</code></pre></div>
+<p><code>results</code> has one entry for each vehicle and is empty when the picture shows none. What to do with an entry depends on <code>status</code>:</p>
+<div class="table"><table>
+<thead><tr><th><code>status</code></th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>read</code></td><td>the plate was read: use it</td></tr>
+<tr><td><code>uncertain</code></td><td><code>plate</code> is only a guess: show it to a person, do not open a barrier with it</td></tr>
+<tr><td><code>unreadable</code></td><td>there is a plate, but too small, blurred or covered</td></tr>
+<tr><td><code>none</code></td><td>a vehicle without a visible plate</td></tr>
+</tbody></table></div>
+<ul>
+<li>Boxes are <code>[x1, y1, x2, y2]</code>: left, top, right, bottom in pixels of the picture you sent, <code>null</code> when there is none.</li>
+<li><code>plate</code>, <code>confidence</code>, <code>state</code>, <code>state_name</code> and <code>color</code> are <code>null</code> when they are not known.</li>
+<li>Members may be added later: ignore names you do not know.</li>
+</ul>
+<p>Other options in the JSON: <code>roi</code> (<code>[x1, y1, x2, y2]</code> with values from 0 to 1: look only at this part), <code>detect_mode</code> (<code>"full_frame"</code> for close-up pictures in which the vehicle is not fully visible), <code>save</code> (<code>true</code>: store the vehicles as events) and <code>camera_id</code> (the name for these events). <code>"detail": false</code> leaves out <code>scene</code>, a much longer description of the same result.</p>
+<p>Instead of JSON you can send the picture as <code>multipart/form-data</code> (field <code>image</code>, options as further fields) or as the raw body with <code>Content-Type: image/jpeg</code> and the options in the address (<code>/v1/detect?detail=false</code>). Both save the 33 % that base64 adds.</p>
+<h2 id="3-the-running-video-of-a-camera">3. The running video of a camera</h2>
+<p>Send the pictures of the video one after another to <code>POST /v1/live</code>. The camera needs no registration; choose a name of letters, digits, <code>-</code> and <code>_</code>.</p>
+<div class="code"><div class="bar"><span class="name">JSON</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>{"camera_id": "gate-1", "ts_ms": 1798014601123, "image_base64": "/9j/4AAQSkZJRgABAQ..."}</code></pre></div>
+<h3 id="what-to-send">What to send</h3>
+<ul>
+<li><strong>4 to 10 pictures per second</strong> for each camera. 5 is a good start; use 10 where vehicles pass quickly. At 5 per second one camera makes 300 calls per minute: compare that with <code>requests_per_minute</code> in <code>/v1/me</code>.</li>
+<li><strong>1280 to 1920 pixels wide</strong>, JPEG quality 80 to 90. What counts is the plate: <a href="#9-what-makes-a-camera-good-for-number-plates">about 100 pixels wide</a>. Do not enlarge pictures.</li>
+<li><strong>One request at a time for each camera</strong>: send the next picture after the answer to the one before. When an answer takes longer than your interval, leave out the pictures in between and send the newest. Never build a queue. Different cameras can send at the same time.</li>
+<li><strong>Keep the HTTP connection open</strong> and use it again (in most libraries: create one client or session and reuse it). A new connection for every picture costs time, with https a lot of it.</li>
+<li><code>ts_ms</code> is the time the picture was taken in milliseconds since 1970 (UTC). It is optional, but gives exact event times. A clock that only counts whole seconds is good enough.</li>
+<li>A picture of 300 KB at 5 per second needs about 16 Mbit/s as JSON. As raw body it needs 12 Mbit/s: <code>Content-Type: image/jpeg</code> and the options in the address, <code>/v1/live?camera_id=gate-1&amp;ts_ms=1798014601123</code>. Multipart works as well.</li>
+<li><code>roi</code> and <code>detect_mode</code> as in <code>/v1/detect</code>. With <code>"save": false</code> vehicles are reported but not stored; then they cannot be asked for later and have no usable <code>seq</code>.</li>
+</ul>
+<h3 id="what-comes-back">What comes back</h3>
+<div class="code"><div class="bar"><span class="name">JSON</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>{
+  "ok": true, "camera_id": "acme.gate-1", "frame": 57, "analysed": true,
+  "image": {"width": 1920, "height": 1080},
+  "results": [
+    {
+      "plate": "KA05MN1234", "status": "confirmed", "confidence": 0.97,
+      "state": "KA", "state_name": "Karnataka",
+      "plate_box": [812, 640, 1010, 702],
+      "vehicle": "car", "vehicle_confidence": 0.93, "color": "white",
+      "vehicle_box": [601, 300, 1204, 760],
+      "track_id": 7
+    }
+  ],
+  "events": [],
+  "timing_ms": {"decode": 6.1, "detect": 35.0, "ocr": 8.2, "total": 51.0}
+}</code></pre></div>
+<div class="table"><table>
+<thead><tr><th>Member</th><th>Use it for</th></tr></thead>
+<tbody>
+<tr><td><code>results</code></td><td><strong>drawing</strong>: every vehicle in this picture. It comes again with every picture as long as the vehicle is visible.</td></tr>
+<tr><td><code>events</code></td><td><strong>storing</strong>: vehicles that are finished since the last answer, each vehicle once, with its final plate.</td></tr>
+</tbody></table></div>
+<p><code>status</code> in <code>results</code> is <code>confirmed</code> (several pictures agree on the plate), <code>reading</code> (not sure yet) or <code>none</code>. <code>track_id</code> stays the same for the same vehicle from picture to picture.</p>
+<p><code>"analysed": false</code> is normal and not an error. <code>"skipped": "no_motion"</code>: nothing moved, and <code>results</code> repeats the last analysis. <code>"skipped": "out_of_order"</code>: the picture is older than the one before. (One that is more than 10 seconds older starts the camera anew, as when a recording is played again.)</p>
+<p>A member <code>warning</code> says that <code>ts_ms</code> cannot be right, for example seconds instead of milliseconds. The server then uses the time at which the picture arrived.</p>
+<h3 id="drawing-the-boxes">Drawing the boxes</h3>
+<p>Boxes are in pixels of the picture you sent. Scale them to the size at which you show the video:</p>
+<div class="code"><div class="bar"><span class="name">JavaScript</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>const scale = canvas.width / answer.image.width;
+for (const r of answer.results) {
+  for (const box of [r.vehicle_box, r.plate_box]) {
+    if (!box) continue;
+    const [x1, y1, x2, y2] = box.map((v) =&gt; v * scale);
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+  }
+  if (r.vehicle_box &amp;&amp; r.plate) ctx.fillText(r.plate, r.vehicle_box[0] * scale, r.vehicle_box[1] * scale - 4);
+}</code></pre></div>
+<p>Keep the boxes on the screen until the next answer arrives. The answer belongs to the picture you sent, so over running video the boxes are about one answer time behind.</p>
+<h3 id="storing-every-vehicle-once">Storing every vehicle once</h3>
+<p>Each entry of <code>events</code> is one vehicle that has passed. The most important members:</p>
+<div class="code"><div class="bar"><span class="name">JSON</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>{
+  "id": "evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c", "seq": 1042,
+  "camera_id": "acme.gate-1", "ts": "2026-12-23T08:30:01.123Z", "ts_ms": 1798014601123,
+  "plate_text": "KA05MN1234", "plate_status": "confirmed", "plate_conf": 0.94, "state_code": "KA",
+  "vehicle_type": "car", "vehicle_color": "white", "direction": "approaching",
+  "full_image_url": "/media/acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_full.jpg",
+  "plate_image_url": "/media/acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_plate.jpg"
+}</code></pre></div>
+<ol>
+<li>Store the events, not the <code>results</code>. Make <code>id</code> the unique key in your database, so that nothing can be stored twice.</li>
+<li>Act on <code>plate_status</code> <code>confirmed</code>. <code>unconfirmed</code> means a plate was seen but the pictures did not agree; <code>none</code> means no plate.</li>
+<li>Keep the highest <code>seq</code> you have stored for each camera. An event is in one answer only; when that answer is lost (connection broken, your program or the server restarted), fetch what you missed:<p><code>GET /v1/events?camera_id=gate-1&amp;after=1042</code></p><p>Do this when your program starts, after a failed call, and when an answer has <code>"frame": 1</code>, because the camera has then just begun.</p></li>
+</ol>
+<p>Pictures need the key as well. Addresses that begin with <code>/</code> belong behind the base URL. Copy pictures you want to keep: the operator deletes old ones after some time.</p>
+<p>An event comes when the plate is certain or the vehicle has left. A live camera ends 60 seconds after its last picture; what it still knew is then stored as events, and when the camera starts again within 24 hours, they come with its first answer. <code>DELETE /v1/live/gate-1</code> ends it at once and returns the last events.</p>
+<h3 id="is-my-camera-good-enough">Is my camera good enough?</h3>
+<p><code>GET /v1/live</code> lists your running cameras, <code>GET /v1/live/gate-1</code> shows one:</p>
+<div class="code"><div class="bar"><span class="name">JSON</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>{
+  "ok": true,
+  "camera": {
+    "camera_id": "acme.gate-1", "company": "acme", "frames": 5120, "analysed": 2210, "events": 34, "fps": 4.9,
+    "width": 1920, "height": 1080, "first_ms": 1798014601123, "last_ms": 1798015646123, "avg_ms": 52.3,
+    "vehicles_now": 1, "plate_width_px": 88,
+    "advice": "Plates are only about 88 pixels wide; zoom in until they are 100 or more."
+  }
+}</code></pre></div>
+<p><code>advice</code> is one plain sentence when plates are too small to read well, otherwise <code>null</code>. <code>GET /v1/live/gate-1/frame.jpg</code> returns the last picture with the boxes drawn in.</p>
+<h2 id="4-complete-programs">4. Complete programs</h2>
+<p>Each program checks the key, reads one picture and follows a video. The live part does everything described above: it keeps the connection open, waits when the server asks for it (429, 503), goes on after a lost connection and fetches the events it missed. It needs <code>ANPR_URL</code> and <code>ANPR_KEY</code> in the environment. For a first test, save some pictures of a video in a folder:</p>
+<div class="code"><div class="bar"><span class="name">Shell</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>ffmpeg -i video.mp4 -vf fps=5 -q:v 3 folder/%06d.jpg</code></pre></div>
+<p>In your own program replace the folder by the newest picture of your camera and <code>store</code> by your database.</p>
+<div class="tabs">
+<div class="code" data-language="C#"><div class="bar"><span class="name">detect_and_live.cs</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code><span class="c">// ANPR API in C#: read one picture, or follow the running video of a camera. Uses only the .NET</span>
+<span class="c">// class library; the same file works on .NET 6 or newer and on .NET Framework 4.8 (there add</span>
+<span class="c">// references to System.Net.Http and System.Runtime.Serialization).</span>
+<span class="c">// Set ANPR_URL and ANPR_KEY, then:</span>
+<span class="c">//</span>
+<span class="c">//   detect_and_live me</span>
+<span class="c">//   detect_and_live detect car.jpg</span>
+<span class="c">//   detect_and_live live gate-1 folder-with-jpegs</span>
+using System;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Text;
+using System.Threading.Tasks;
+
+<span class="c">// The members of the JSON answers that this program uses; all others are ignored.</span>
+[DataContract] public class Answer
+{
+    [DataMember] public bool ok;
+    [DataMember] public Error error;
+    [DataMember] public string role;
+    [DataMember] public Company company;
+    [DataMember] public long frame;
+    [DataMember] public Result[] results;
+    [DataMember] public Event[] events;
+}
+[DataContract] public class Error
+{
+    [DataMember] public string code;
+    [DataMember] public string message;
+}
+[DataContract] public class Company
+{
+    [DataMember] public string id;
+    [DataMember] public string name;
+}
+[DataContract] public class Result
+{
+    [DataMember] public string plate;
+    [DataMember] public string status;
+    [DataMember] public double? confidence;
+    [DataMember] public double[] plate_box;      <span class="c">// x1, y1, x2, y2 in pixels of the sent picture</span>
+    [DataMember] public string vehicle;
+    [DataMember] public string color;
+    [DataMember] public double[] vehicle_box;
+    [DataMember] public long? track_id;
+}
+[DataContract] public class Event
+{
+    [DataMember] public string id;
+    [DataMember] public long seq;
+    [DataMember] public string ts;
+    [DataMember] public string camera_id;
+    [DataMember] public string plate_text;
+    [DataMember] public string plate_status;
+    [DataMember] public string vehicle_type;
+}
+[DataContract] public class Picture
+{
+    [DataMember(EmitDefaultValue = false)] public string camera_id;
+    [DataMember(EmitDefaultValue = false)] public long ts_ms;
+    [DataMember(EmitDefaultValue = false)] public bool? detail;
+    [DataMember] public string image_base64;
+}
+
+public class ApiException : Exception
+{
+    public readonly int Status;
+    public readonly string Code;
+    public readonly int RetryAfter;              <span class="c">// seconds, 0 = not given</span>
+    public ApiException(int status, Error error, int retryAfter)
+        : base("HTTP " + status + " " + (error == null ? "no_json: not an answer of the API" : error.code + ": " + error.message))
+    {
+        Status = status;
+        Code = error == null ? "no_json" : error.code;
+        RetryAfter = retryAfter;
+    }
+}
+
+public static class Api
+{
+    static readonly string Base = (Environment.GetEnvironmentVariable("ANPR_URL") ?? "http://127.0.0.1:8090").TrimEnd('/');
+    static readonly HttpClient Http = NewClient();     <span class="c">// one for the whole program: keeps connections open</span>
+
+    static HttpClient NewClient()
+    {
+        <span class="c">// One connection for each camera; .NET Framework would open only two in all.</span>
+        var handler = new HttpClientHandler { MaxConnectionsPerServer = 256 };
+        var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
+        client.DefaultRequestHeaders.Add("X-API-Key", Environment.GetEnvironmentVariable("ANPR_KEY") ?? "");
+        client.DefaultRequestHeaders.ExpectContinue = false;   <span class="c">// saves a round trip on .NET Framework</span>
+        return client;
+    }
+
+    <span class="c">/// One call; returns the JSON answer or throws ApiException.</span>
+    public static async Task&lt;Answer&gt; Call(HttpMethod method, string path, Picture body = null)
+    {
+        using (var request = new HttpRequestMessage(method, Base + path))
+        {
+            if (body != null)
+                request.Content = new StringContent(ToJson(body), Encoding.UTF8, "application/json");
+            using (var response = await Http.SendAsync(request))
+            {
+                var answer = FromJson(await response.Content.ReadAsByteArrayAsync());
+                if (response.IsSuccessStatusCode &amp;&amp; answer != null &amp;&amp; answer.ok) return answer;
+                var retry = response.Headers.RetryAfter;
+                throw new ApiException((int)response.StatusCode, answer == null ? null : answer.error,
+                    retry != null &amp;&amp; retry.Delta.HasValue ? (int)retry.Delta.Value.TotalSeconds : 0);
+            }
+        }
+    }
+
+    static string ToJson(Picture body)
+    {
+        using (var stream = new MemoryStream())
+        {
+            new DataContractJsonSerializer(typeof(Picture)).WriteObject(stream, body);
+            return Encoding.UTF8.GetString(stream.ToArray());
+        }
+    }
+
+    static Answer FromJson(byte[] json)
+    {
+        try
+        {
+            using (var stream = new MemoryStream(json))
+                return (Answer)new DataContractJsonSerializer(typeof(Answer)).ReadObject(stream);
+        }
+        catch (SerializationException)
+        {
+            return null;                         <span class="c">// not from the API, e.g. the error page of a proxy</span>
+        }
+    }
+}
+
+<span class="c">/// Sends the pictures of one camera; store(event) is called once for every vehicle.</span>
+public class LiveCamera
+{
+    readonly string cameraId;
+    readonly Action&lt;Event&gt; store;
+    long? lastSeq;                               <span class="c">// highest "seq" you have stored for this camera</span>
+    bool missed;                                 <span class="c">// there may be events you have not got yet</span>
+    int failures;
+
+    public LiveCamera(string cameraId, Action&lt;Event&gt; store, long? lastSeq = null)
+    {
+        this.cameraId = cameraId;
+        this.store = store;
+        this.lastSeq = lastSeq;
+        missed = lastSeq != null;
+    }
+
+    <span class="c">/// Sends one picture. null = it failed; go on with the newest picture, not this one.</span>
+    public async Task&lt;Answer&gt; Send(byte[] jpeg, DateTimeOffset taken)
+    {
+        string reason;
+        int wait = 0;
+        try
+        {
+            if (lastSeq == null)                 <span class="c">// first start: only what happens from now on</span>
+            {
+                var newest = await Api.Call(HttpMethod.Get, "/v1/events?camera_id=" + cameraId + "&amp;limit=1");
+                lastSeq = newest.events.Length &gt; 0 ? newest.events[0].seq : 0;
+            }
+            var answer = await Api.Call(HttpMethod.Post, "/v1/live", new Picture
+            {
+                camera_id = cameraId,
+                ts_ms = taken.ToUnixTimeMilliseconds(),
+                image_base64 = Convert.ToBase64String(jpeg)
+            });
+            if (missed || answer.frame == 1) await CatchUp();   // 1: the camera or the server has started anew
+            Keep(answer.events);
+            missed = false;
+            failures = 0;
+            return answer;
+        }
+        catch (ApiException e)
+        {
+            if (e.Code == "invalid_image")       <span class="c">// this picture cannot be used, the next one can</span>
+            {
+                Console.WriteLine("picture skipped: " + e.Message);
+                return null;
+            }
+            if (e.Status != 429 &amp;&amp; e.Status &lt; 500) throw;   <span class="c">// wrong key, wrong request: waiting does not help</span>
+            reason = e.Message;
+            wait = e.RetryAfter;
+        }
+        catch (HttpRequestException e) { reason = e.Message; }      <span class="c">// no connection, or it broke</span>
+        catch (IOException e) { reason = e.Message; }
+        catch (TaskCanceledException) { reason = "no answer within 30 s"; }
+        missed = true;
+        failures++;
+        if (wait &lt;= 0) wait = Math.Min(1 &lt;&lt; Math.Min(failures, 5), 30);
+        Console.WriteLine("waiting " + wait + " s: " + reason);
+        await Task.Delay(TimeSpan.FromSeconds(wait));
+        return null;
+    }
+
+    void Keep(Event[] events)
+    {
+        foreach (var e in events.OrderBy(x =&gt; x.seq))
+        {
+            if (e.seq &lt;= lastSeq) continue;      <span class="c">// stored already</span>
+            store(e);
+            lastSeq = e.seq;
+        }
+    }
+
+    <span class="c">/// Fetches the events of answers that never arrived.</span>
+    async Task CatchUp()
+    {
+        while (true)
+        {
+            var page = await Api.Call(HttpMethod.Get, "/v1/events?camera_id=" + cameraId + "&amp;after=" + lastSeq);
+            if (page.events.Length == 0) return;
+            Keep(page.events);
+        }
+    }
+
+    <span class="c">/// Ends the live camera now instead of 60 s after the last picture.</span>
+    public async Task Finish()
+    {
+        try { await Api.Call(HttpMethod.Delete, "/v1/live/" + cameraId); }
+        catch (ApiException e) { if (e.Status != 404) throw; }   <span class="c">// 404: it has ended already</span>
+        await CatchUp();
+    }
+}
+
+public static class Program
+{
+    const int Fps = 5;                           <span class="c">// pictures per second and camera: 4 to 10</span>
+
+    <span class="c">/// Here you write to your database; make e.id the unique key.</span>
+    static void Store(Event e)
+    {
+        Console.WriteLine("EVENT " + e.id + " " + e.ts + " " + e.camera_id + " " + e.plate_text + " " + e.plate_status + " " + e.vehicle_type);
+    }
+
+    static async Task Run(string[] args)
+    {
+        if (args.Length == 1 &amp;&amp; args[0] == "me")
+        {
+            var me = await Api.Call(HttpMethod.Get, "/v1/me");
+            Console.WriteLine(me.role + " " + (me.company == null ? "" : me.company.id + " " + me.company.name));
+        }
+        else if (args.Length == 2 &amp;&amp; args[0] == "detect")
+        {
+            var picture = Convert.ToBase64String(File.ReadAllBytes(args[1]));
+            var answer = await Api.Call(HttpMethod.Post, "/v1/detect", new Picture { image_base64 = picture, detail = false });
+            foreach (var r in answer.results)
+                Console.WriteLine(r.status + " " + r.plate + " " + r.confidence + " " + r.vehicle + " " + r.color
+                    + " [" + string.Join(", ", r.plate_box ?? new double[0]) + "]");
+        }
+        else if (args.Length == 3 &amp;&amp; args[0] == "live")
+        {
+            var camera = new LiveCamera(args[1], Store);
+            foreach (var file in Directory.GetFiles(args[2], "*.jpg").OrderBy(x =&gt; x, StringComparer.Ordinal))
+            {
+                <span class="c">// With a real camera: take its newest picture here, never one from a queue.</span>
+                var taken = DateTimeOffset.UtcNow;
+                var answer = await camera.Send(File.ReadAllBytes(file), taken);
+                if (answer != null)              <span class="c">// draw these boxes over the picture</span>
+                    Console.WriteLine(answer.frame + " " + string.Join(", ", answer.results.Select(r =&gt; r.track_id + " " + r.plate + " " + r.status)));
+                var rest = TimeSpan.FromSeconds(1.0 / Fps) - (DateTimeOffset.UtcNow - taken);
+                if (rest &gt; TimeSpan.Zero) await Task.Delay(rest);
+            }
+            await camera.Finish();
+        }
+        else
+        {
+            throw new ArgumentException("usage: detect_and_live me | detect &lt;picture&gt; | live &lt;camera id&gt; &lt;folder&gt;");
+        }
+    }
+
+    public static int Main(string[] args)
+    {
+        try
+        {
+            Run(args).GetAwaiter().GetResult();
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine("failed: " + e.Message);
+            return 1;
+        }
+    }
+}</code></pre></div>
+<div class="code" data-language="Python"><div class="bar"><span class="name">detect_and_live.py</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>"""ANPR API in Python: read one picture, or follow the running video of a camera.
+
+    pip install requests                 (and opencv-python for video files and rtsp://)
+    set ANPR_URL and ANPR_KEY, then:
+
+    python detect_and_live.py me
+    python detect_and_live.py detect car.jpg
+    python detect_and_live.py live gate-1 folder-with-jpegs
+    python detect_and_live.py live gate-1 video.mp4        (or rtsp://...)
+"""
+import base64
+import os
+import sys
+import threading
+import time
+
+import requests
+
+BASE = os.environ.get("ANPR_URL", "http://127.0.0.1:8090").rstrip("/")
+KEY = os.environ.get("ANPR_KEY", "")
+FPS = 5                                  <span class="c"># pictures per second and camera: 4 to 10</span>
+
+http = requests.Session()                <span class="c"># keeps the connection open; use one per camera thread</span>
+http.headers["X-API-Key"] = KEY
+
+
+class ApiError(Exception):
+    def __init__(self, status, code, message, retry_after):
+        super().__init__(f"HTTP {status} {code}: {message}")
+        self.status, self.code, self.retry_after = status, code, retry_after
+
+
+def call(method, path, **kwargs):
+    """One call; returns the JSON answer or raises ApiError."""
+    r = http.request(method, BASE + path, timeout=30, **kwargs)
+    try:
+        answer = r.json()
+    except ValueError:                   <span class="c"># not from the API, e.g. the error page of a proxy</span>
+        answer = {}
+    if r.ok and answer.get("ok"):
+        return answer
+    error = answer.get("error") or {"code": "no_json", "message": "not an answer of the API"}
+    wait = r.headers.get("Retry-After", "")
+    raise ApiError(r.status_code, error["code"], error["message"], int(wait) if wait.isdigit() else None)
+
+
+def detect(path):
+    """Reads the plates in one picture."""
+    with open(path, "rb") as f:
+        picture = base64.b64encode(f.read()).decode()
+    return call("POST", "/v1/detect", json={"image_base64": picture, "detail": False})["results"]
+
+
+class LiveCamera:
+    """Sends the pictures of one camera; store(event) is called once for every vehicle."""
+
+    def __init__(self, camera_id, store, last_seq=None):
+        self.camera_id, self.store = camera_id, store
+        self.last_seq = last_seq         <span class="c"># highest "seq" you have stored for this camera</span>
+        self.missed = last_seq is not None   <span class="c"># there may be events you have not got yet</span>
+        self.failures = 0
+
+    def send(self, jpeg, ts_ms):
+        """Sends one picture. None = it failed; go on with the newest picture, not this one."""
+        try:
+            if self.last_seq is None:    <span class="c"># first start: only what happens from now on</span>
+                newest = call("GET", "/v1/events", params={"camera_id": self.camera_id, "limit": 1})["events"]
+                self.last_seq = newest[0]["seq"] if newest else 0
+            answer = call("POST", "/v1/live", json={
+                "camera_id": self.camera_id, "ts_ms": ts_ms, "image_base64": base64.b64encode(jpeg).decode()})
+            if self.missed or answer["frame"] == 1:   # 1: the camera or the server has started anew
+                self.catch_up()
+            self.keep(answer["events"])
+            self.missed, self.failures = False, 0
+            return answer
+        except ApiError as e:
+            if e.code == "invalid_image":   <span class="c"># this picture cannot be used, the next one can</span>
+                print("picture skipped:", e)
+                return None
+            if e.status != 429 and e.status &lt; 500:
+                raise                    <span class="c"># wrong key, wrong request: waiting does not help</span>
+            reason, wait = e, e.retry_after
+        except requests.RequestException as e:
+            reason, wait = e, None       <span class="c"># no connection, or it broke</span>
+        self.missed = True
+        self.failures += 1
+        wait = wait or min(2 ** self.failures, 30)
+        print(f"waiting {wait} s: {reason}")
+        time.sleep(wait)
+        return None
+
+    def keep(self, events):
+        for event in sorted(events, key=lambda e: e["seq"]):
+            if event["seq"] &gt; self.last_seq:     <span class="c"># not stored yet</span>
+                self.store(event)
+                self.last_seq = event["seq"]
+
+    def catch_up(self):
+        """Fetches the events of answers that never arrived."""
+        while True:
+            page = call("GET", "/v1/events", params={"camera_id": self.camera_id, "after": self.last_seq})["events"]
+            if not page:
+                return
+            self.keep(page)
+
+    def finish(self):
+        """Ends the live camera now instead of 60 s after the last picture."""
+        try:
+            call("DELETE", f"/v1/live/{self.camera_id}")
+        except ApiError as e:
+            if e.status != 404:          <span class="c"># 404: it has ended already</span>
+                raise
+        self.catch_up()
+
+
+def pictures(source):
+    """Yields (jpeg, ts_ms) from a folder of JPEGs, a video file or a network camera."""
+    if os.path.isdir(source):
+        for name in sorted(os.listdir(source)):
+            if name.lower().endswith((".jpg", ".jpeg")):
+                started = time.time()
+                with open(os.path.join(source, name), "rb") as f:
+                    yield f.read(), int(started * 1000)
+                time.sleep(max(0, 1 / FPS - (time.time() - started)))
+        return
+
+    import cv2                           <span class="c"># pip install opencv-python</span>
+    video = cv2.VideoCapture(source)
+    if not video.isOpened():
+        sys.exit(f"cannot open {source}")
+
+    def jpeg(frame):
+        return cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()
+
+    if "://" not in source:              <span class="c"># a file: every n-th frame, with its time in the video</span>
+        start, rate = time.time() * 1000, video.get(cv2.CAP_PROP_FPS) or 25
+        step, n = max(1, round(rate / FPS)), 0
+        while video.grab():
+            if n % step == 0:
+                ok, frame = video.retrieve()
+                if ok:
+                    yield jpeg(frame), int(start + n * 1000 / rate)
+            n += 1
+        return
+
+    newest = {}                          <span class="c"># a camera: always the newest frame, never a queue</span>
+
+    def read():
+        while True:
+            ok, frame = video.read()
+            if not ok:
+                break                    <span class="c"># the stream ended; a real program opens it again here</span>
+            newest["frame"] = (frame, int(time.time() * 1000))
+        newest["end"] = True
+
+    threading.Thread(target=read, daemon=True).start()
+    while "end" not in newest:
+        started = time.time()
+        item = newest.pop("frame", None)
+        if item:
+            yield jpeg(item[0]), item[1]
+        time.sleep(max(0.005, 1 / FPS - (time.time() - started)))
+
+
+def store(event):
+    """Here you write to your database; make event["id"] the unique key."""
+    print("EVENT", event["id"], event["ts"], event["camera_id"], event["plate_text"], event["plate_status"],
+          event["vehicle_type"])
+
+
+def main(args):
+    if args == ["me"]:
+        me = call("GET", "/v1/me")
+        print(me["role"], me["company"], me["limits"])
+    elif len(args) == 2 and args[0] == "detect":
+        for r in detect(args[1]):
+            print(r["status"], r["plate"], r["confidence"], r["vehicle"], r["color"], r["plate_box"])
+    elif len(args) == 3 and args[0] == "live":
+        camera = LiveCamera(args[1], store)
+        for jpeg, ts_ms in pictures(args[2]):
+            answer = camera.send(jpeg, ts_ms)
+            if answer:                   <span class="c"># draw these boxes over the picture</span>
+                print(answer["frame"], [(r["track_id"], r["plate"], r["status"]) for r in answer["results"]])
+        camera.finish()
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (ApiError, requests.RequestException) as e:
+        sys.exit(f"failed: {e}")</code></pre></div>
+<div class="code" data-language="JavaScript"><div class="bar"><span class="name">detect_and_live.js</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code><span class="c">// ANPR API in JavaScript (Node.js 18 or newer, no packages): read one picture, or follow the</span>
+<span class="c">// running video of a camera. Set ANPR_URL and ANPR_KEY, then:</span>
+<span class="c">//</span>
+<span class="c">//   node detect_and_live.js me</span>
+<span class="c">//   node detect_and_live.js detect car.jpg</span>
+<span class="c">//   node detect_and_live.js live gate-1 folder-with-jpegs</span>
+const { readFile, readdir } = require("node:fs/promises");
+const { join } = require("node:path");
+
+const BASE = (process.env.ANPR_URL ?? "http://127.0.0.1:8090").replace(/\/+$/, "");
+const KEY = process.env.ANPR_KEY ?? "";
+const FPS = 5; <span class="c">// pictures per second and camera: 4 to 10</span>
+
+const sleep = (ms) =&gt; new Promise((done) =&gt; setTimeout(done, ms));
+
+class ApiError extends Error {
+  constructor(status, code, message, retryAfter = 0) {
+    super(status ? `HTTP ${status} ${code}: ${message}` : message);
+    this.status = status; <span class="c">// 0 = no answer at all</span>
+    this.code = code;
+    this.retryAfter = retryAfter; <span class="c">// seconds, 0 = not given</span>
+  }
+}
+
+<span class="c">// One call; returns the JSON answer or throws ApiError. fetch keeps the connection open.</span>
+async function call(method, path, body) {
+  let res, text;
+  try {
+    res = await fetch(BASE + path, {
+      method,
+      headers: { "X-API-Key": KEY, ...(body &amp;&amp; { "Content-Type": "application/json" }) },
+      body: body &amp;&amp; JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
+    });
+    text = await res.text(); <span class="c">// read it all, or the connection cannot be used again</span>
+  } catch (e) {
+    throw new ApiError(0, "", `no connection: ${e.cause?.message ?? e.message}`);
+  }
+  let answer = {};
+  try {
+    answer = JSON.parse(text);
+  } catch {
+    <span class="c">// the error page of a proxy, for example</span>
+  }
+  if (res.ok &amp;&amp; answer.ok) return answer;
+  const { code, message } = answer.error ?? { code: "no_json", message: "not an answer of the API" };
+  throw new ApiError(res.status, code, message, Number(res.headers.get("retry-after")) || 0);
+}
+
+<span class="c">// Reads the plates in one picture.</span>
+async function detect(file) {
+  const picture = (await readFile(file)).toString("base64");
+  return (await call("POST", "/v1/detect", { image_base64: picture, detail: false })).results;
+}
+
+<span class="c">// Sends the pictures of one camera; store(event) is called once for every vehicle.</span>
+class LiveCamera {
+  constructor(cameraId, store, lastSeq = null) {
+    this.cameraId = cameraId;
+    this.store = store;
+    this.lastSeq = lastSeq; <span class="c">// highest "seq" you have stored for this camera</span>
+    this.missed = lastSeq !== null; <span class="c">// there may be events you have not got yet</span>
+    this.failures = 0;
+  }
+
+  <span class="c">// Sends one picture. null = it failed; go on with the newest picture, not this one.</span>
+  async send(jpeg, tsMs) {
+    try {
+      if (this.lastSeq === null) {
+        <span class="c">// first start: only what happens from now on</span>
+        const { events } = await call("GET", `/v1/events?camera_id=${this.cameraId}&amp;limit=1`);
+        this.lastSeq = events.length ? events[0].seq : 0;
+      }
+      const answer = await call("POST", "/v1/live", {
+        camera_id: this.cameraId, ts_ms: tsMs, image_base64: jpeg.toString("base64"),
+      });
+      if (this.missed || answer.frame === 1) await this.catchUp(); // 1: camera or server started anew
+      await this.keep(answer.events);
+      this.missed = false;
+      this.failures = 0;
+      return answer;
+    } catch (e) {
+      if (e.code === "invalid_image") {
+        console.log("picture skipped:", e.message); <span class="c">// the next one can be fine</span>
+        return null;
+      }
+      const passing = e.status === 0 || e.status === 429 || e.status &gt;= 500;
+      if (!passing) throw e; <span class="c">// wrong key, wrong request: waiting does not help</span>
+      this.missed = true;
+      this.failures += 1;
+      const wait = e.retryAfter || Math.min(2 ** this.failures, 30);
+      console.log(`waiting ${wait} s: ${e.message}`);
+      await sleep(wait * 1000);
+      return null;
+    }
+  }
+
+  async keep(events) {
+    for (const event of [...events].sort((a, b) =&gt; a.seq - b.seq)) {
+      if (event.seq &lt;= this.lastSeq) continue; <span class="c">// stored already</span>
+      await this.store(event);
+      this.lastSeq = event.seq;
+    }
+  }
+
+  <span class="c">// Fetches the events of answers that never arrived.</span>
+  async catchUp() {
+    for (;;) {
+      const { events } = await call("GET", `/v1/events?camera_id=${this.cameraId}&amp;after=${this.lastSeq}`);
+      if (!events.length) return;
+      await this.keep(events);
+    }
+  }
+
+  <span class="c">// Ends the live camera now instead of 60 s after the last picture.</span>
+  async finish() {
+    try {
+      await call("DELETE", `/v1/live/${this.cameraId}`);
+    } catch (e) {
+      if (e.status !== 404) throw e; <span class="c">// 404: it has ended already</span>
+    }
+    await this.catchUp();
+  }
+}
+
+<span class="c">// Here you write to your database; make event.id the unique key.</span>
+async function store(event) {
+  console.log("EVENT", event.id, event.ts, event.camera_id, event.plate_text, event.plate_status, event.vehicle_type);
+}
+
+async function main([command, ...args]) {
+  if (command === "me" &amp;&amp; args.length === 0) {
+    const me = await call("GET", "/v1/me");
+    console.log(me.role, me.company, me.limits);
+  } else if (command === "detect" &amp;&amp; args.length === 1) {
+    for (const r of await detect(args[0])) {
+      console.log(r.status, r.plate, r.confidence, r.vehicle, r.color, r.plate_box);
+    }
+  } else if (command === "live" &amp;&amp; args.length === 2) {
+    const [cameraId, folder] = args;
+    const camera = new LiveCamera(cameraId, store);
+    const names = (await readdir(folder)).filter((n) =&gt; /\.jpe?g$/i.test(n)).sort();
+    for (const name of names) {
+      <span class="c">// With a real camera: take its newest picture here, never one from a queue.</span>
+      const started = Date.now();
+      const answer = await camera.send(await readFile(join(folder, name)), started);
+      if (answer) {
+        <span class="c">// draw these boxes over the picture</span>
+        console.log(answer.frame, answer.results.map((r) =&gt; [r.track_id, r.plate, r.status].join(" ")));
+      }
+      await sleep(Math.max(0, 1000 / FPS - (Date.now() - started)));
+    }
+    await camera.finish();
+  } else {
+    throw new Error("usage: detect_and_live.js me | detect &lt;picture&gt; | live &lt;camera id&gt; &lt;folder&gt;");
+  }
+}
+
+main(process.argv.slice(2)).catch((e) =&gt; {
+  console.error("failed:", e.message);
+  process.exitCode = 1;
+});</code></pre></div>
+<div class="code" data-language="curl"><div class="bar"><span class="name">detect_and_live.sh</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>#!/usr/bin/env bash
+<span class="c"># ANPR API with curl (Linux, macOS, Git Bash): read one picture, or send the pictures of a folder</span>
+<span class="c"># as the running video of a camera. Set ANPR_URL and ANPR_KEY, then:</span>
+<span class="c">#</span>
+<span class="c">#   bash detect_and_live.sh me</span>
+<span class="c">#   bash detect_and_live.sh detect car.jpg</span>
+<span class="c">#   bash detect_and_live.sh live gate-1 folder-with-jpegs</span>
+<span class="c">#</span>
+<span class="c"># For trying things out: every curl opens a new connection, so this is slower than a real client.</span>
+set -u
+url="${ANPR_URL:-http://127.0.0.1:8090}"
+key="X-API-Key: ${ANPR_KEY:?set ANPR_KEY to your API key}"
+
+case "${1:-}" in
+me)
+  curl -sS -H "$key" "$url/v1/me"
+  ;;
+detect)
+  printf '{"detail": false, "image_base64": "%s"}' "$(base64 &lt; "$2" | tr -d '\r\n')" |
+    curl -sS -H "$key" -H "Content-Type: application/json" --data-binary @- "$url/v1/detect"
+  ;;
+live)
+  headers=$(mktemp) &amp;&amp; answer=$(mktemp) || exit 1
+  trap 'rm -f "$headers" "$answer"' EXIT
+  for picture in "$3"/*.jpg; do
+    status=$(curl -sS -m 30 -D "$headers" -o "$answer" -w '%{http_code}' \
+      -H "$key" -H "Content-Type: image/jpeg" --data-binary "@$picture" "$url/v1/live?camera_id=$2") || status=000
+    case "$status" in
+      200) cat "$answer"; echo ;;
+      000 | 429 | 5??) <span class="c"># wait as long as the server asks for, else 2 s, and go on with the next picture</span>
+        wait=$(tr -d '\r' &lt; "$headers" | awk 'tolower($1) == "retry-after:" { print $2 }')
+        echo "status $status, waiting ${wait:-2} s"
+        sleep "${wait:-2}"
+        ;;
+      *) <span class="c"># this picture cannot be used, or: wrong key, wrong request, waiting does not help</span>
+        cat "$answer"; echo
+        grep -q invalid_image "$answer" || exit 1
+        ;;
+    esac
+    sleep 0.1
+  done
+  curl -sS -X DELETE -H "$key" "$url/v1/live/$2"
+  ;;
+*)
+  echo "usage: detect_and_live.sh me | detect &lt;picture&gt; | live &lt;camera id&gt; &lt;folder&gt;" &gt;&amp;2
+  exit 1
+  ;;
+esac</code></pre></div>
+</div>
+<p>Notes:</p>
+<ul>
+<li><strong>C#:</strong> the file uses only the .NET class library. On <strong>.NET Framework 4.8</strong> the code is the same; add references to <code>System.Net.Http</code> and <code>System.Runtime.Serialization</code>. Any C# version from 5 on will do.</li>
+<li><strong>Python:</strong> <code>pip install requests</code>; video files and <code>rtsp://</code> addresses also need <code>pip install opencv-python</code>. Use one <code>requests.Session</code> for each camera thread.</li>
+<li><strong>JavaScript:</strong> Node.js 18 or newer, no packages.</li>
+<li><strong>curl:</strong> for trying things out. It does not fetch missed events. In the Windows command prompt write <code>%ANPR_KEY%</code> instead of <code>$ANPR_KEY</code>.</li>
+</ul>
+<h2 id="5-cameras-the-server-reads-itself">5. Cameras the server reads itself</h2>
+<p>When the ANPR server can reach the camera or your recorder over the network, give it the stream address and send no pictures at all:</p>
+<div class="code"><div class="bar"><span class="name">Shell</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>curl -s -X POST -H "X-API-Key: $ANPR_KEY" -H "Content-Type: application/json" "$ANPR_URL/v1/cameras" \
+  -d '{"id": "gate-2", "name": "Exit gate", "url": "rtsp://user:password@203.0.113.20:554/stream1", "fps": 6}'</code></pre></div>
+<ul>
+<li>Allowed addresses: <code>rtsp://</code> (video over TCP), <code>http://</code> and <code>https://</code> (MJPEG or HLS). The server calls the camera, not the other way round. Cameras in private networks (such as <code>192.168.x.x</code>) work only when the operator has allowed it for you.</li>
+<li>With <code>https://</code> the video is encrypted, but the certificate is not checked: cameras make their own.</li>
+<li>Choose a stream with at most 3840 x 2160 pixels. Larger pictures are scaled down, and those with more than about twice as many pixels are refused.</li>
+<li><code>GET /v1/cameras/gate-2</code> shows whether it runs: <code>camera.status.state.state</code> is <code>streaming</code>, or there is a <code>last_error</code>.</li>
+<li>The pictures the server analyses count against your pictures per day, like those you send. When they are used up, <code>camera.paused</code> is <code>"daily_limit"</code> and the camera waits until midnight, server time.</li>
+<li>You can register up to 100 cameras, or as many as the operator has set for you.</li>
+<li><code>GET /v1/cameras/gate-2/frame.jpg</code> is the last picture with boxes, <code>/v1/cameras/gate-2/mjpeg</code> the running preview.</li>
+<li><code>PATCH /v1/cameras/gate-2</code> changes settings, <code>POST .../stop</code> and <code>.../start</code> switch it, <code>DELETE /v1/cameras/gate-2</code> removes it.</li>
+</ul>
+<p>The vehicles come as <a href="#6-getting-the-events">events</a>, by polling or by webhook.</p>
+<h2 id="6-getting-the-events">6. Getting the events</h2>
+<p>You need this for cameras the server reads itself, and for whatever a lost <code>/v1/live</code> answer contained.</p>
+<h3 id="by-asking-polling">By asking (polling)</h3>
+<div class="code"><div class="bar"><span class="name">Shell</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>curl -s -H "X-API-Key: $ANPR_KEY" "$ANPR_URL/v1/events?after=1042&amp;limit=500"</code></pre></div>
+<div class="code"><div class="bar"><span class="name">JSON</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>{"ok": true, "events": [{"id": "evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c", "seq": 1043, "plate_text": "KA05MN1234"}], "next_after": 1043}</code></pre></div>
+<p>You get the events after that number, oldest first. Store them, save <code>next_after</code> and ask again with it: at once while events come, otherwise after 1 or 2 seconds. Begin with <code>after=0</code> for everything that is stored, or with the <code>seq</code> of the newest event (<code>GET /v1/events?limit=1</code>) for everything from now on. Nothing is lost when your program was off for a while, as long as the operator keeps the events.</p>
+<p>Without <code>after</code> the newest events come first, with filters for searching: <code>camera_id</code>, <code>plate</code> (<code>KA05*</code> finds all that begin so), <code>from</code>, <code>to</code>, <code>vehicle_type</code>, <code>color</code>, <code>confirmed_only</code>, <code>limit</code>, and <code>before</code> for the next page.</p>
+<h3 id="by-webhook">By webhook</h3>
+<p>The server calls your address for every confirmed plate:</p>
+<div class="code"><div class="bar"><span class="name">Shell</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>curl -s -X POST -H "X-API-Key: $ANPR_KEY" -H "Content-Type: application/json" "$ANPR_URL/v1/webhooks" \
+  -d '{"url": "https://vms.example.com/hooks/anpr", "events": ["plate", "alert"]}'</code></pre></div>
+<div class="code"><div class="bar"><span class="name">JSON</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>{
+  "ok": true,
+  "endpoint": {
+    "id": "wh_7c1e", "source": "api", "company": "acme", "url": "https://vms.example.com/hooks/anpr",
+    "events": ["plate", "alert"], "cameras": [], "signed": true, "delivered": 0, "failed_attempts": 0, "dead": 0,
+    "consecutive_failures": 0, "last_success_ms": null, "last_failure_ms": null, "last_error": null
+  },
+  "secret": "q3v8...kept-by-you"
+}</code></pre></div>
+<p><strong>Save the <code>secret</code> now; it is not shown again.</strong> (You can also send your own as <code>"secret"</code>.) Then send yourself a test: <code>POST /v1/webhooks/wh_7c1e/test</code>.</p>
+<ul>
+<li>You get a <code>POST</code> with one event as JSON body, the same object as in <code>GET /v1/events</code>. The header <code>X-ANPR-Event</code> says what it is: <code>plate</code> (a confirmed plate), <code>alert</code> (a plate from your watch list, in addition to <code>plate</code>) or <code>test</code>.</li>
+<li>Answer with any status 200 to 299 within 5 seconds and do slow work afterwards. Otherwise the server tries again after 2, 4, 8, ... seconds, 10 times in all (about 17 minutes).</li>
+<li>The same event can come twice and events can come in another order. Use <code>id</code> together with <code>X-ANPR-Event</code> as the unique key, because a plate from your watch list comes as <code>plate</code> and as <code>alert</code> with the same <code>id</code>; use <code>ts_ms</code> for the order.</li>
+<li>Vehicles without a confirmed plate are not sent. If you need them too, use polling.</li>
+</ul>
+<p><strong>Check the signature</strong> before you believe a call. <code>X-ANPR-Signature</code> is <code>sha256=</code> and the HMAC-SHA256 of <code>&lt;X-ANPR-Timestamp&gt;.&lt;body&gt;</code> with your secret, in lowercase hex. Use the body bytes exactly as they arrived, before any JSON parsing, and refuse timestamps more than 5 minutes off.</p>
+<div class="tabs">
+<div class="code" data-language="C#"><div class="bar"><span class="name">C#</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>using System;
+using System.Security.Cryptography;
+using System.Text;
+
+public static class AnprWebhook
+{
+    public static bool IsValid(string secret, string timestamp, string signature, byte[] body)
+    {
+        long ms;
+        if (!long.TryParse(timestamp, out ms) || signature == null) return false;
+        if (Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - ms) &gt; 5 * 60 * 1000) return false;
+        var head = Encoding.UTF8.GetBytes(timestamp + ".");
+        var data = new byte[head.Length + body.Length];
+        head.CopyTo(data, 0);
+        body.CopyTo(data, head.Length);
+        string expected;
+        using (var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(secret)))
+            expected = "sha256=" + BitConverter.ToString(hmac.ComputeHash(data)).Replace("-", "").ToLowerInvariant();
+        if (signature.Length != expected.Length) return false;
+        var difference = 0;                      <span class="c">// always compare everything: takes the same time</span>
+        for (var i = 0; i &lt; expected.Length; i++) difference |= expected[i] ^ signature[i];
+        return difference == 0;
+    }
+}</code></pre></div>
+<div class="code" data-language="Python"><div class="bar"><span class="name">Python</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>import hashlib
+import hmac
+import time
+
+
+def is_valid(secret: str, timestamp: str, signature: str, body: bytes) -&gt; bool:
+    if not timestamp.isdigit() or abs(time.time() * 1000 - int(timestamp)) &gt; 5 * 60 * 1000:
+        return False
+    expected = "sha256=" + hmac.new(secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected.encode(), signature.encode())</code></pre></div>
+<div class="code" data-language="JavaScript"><div class="bar"><span class="name">JavaScript</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>const crypto = require("node:crypto");
+
+function isValid(secret, timestamp, signature, body) { <span class="c">// body: Buffer, exactly as received</span>
+  if (!(Math.abs(Date.now() - Number(timestamp)) &lt;= 5 * 60 * 1000)) return false;
+  const hash = crypto.createHmac("sha256", secret).update(`${timestamp}.`).update(body).digest("hex");
+  const expected = Buffer.from(`sha256=${hash}`);
+  const given = Buffer.from(signature ?? "");
+  return given.length === expected.length &amp;&amp; crypto.timingSafeEqual(given, expected);
+}</code></pre></div>
+</div>
+<p><code>GET /v1/webhooks</code> shows how your deliveries go (<code>delivered</code>, <code>dead</code>, <code>last_error</code>), <code>DELETE /v1/webhooks/{id}</code> removes one. Like cameras, webhook addresses in private networks need the operator's permission. While your access is switched off nothing is sent.</p>
+<h2 id="7-errors">7. Errors</h2>
+<p>Every error is JSON with a matching HTTP status:</p>
+<div class="code"><div class="bar"><span class="name">JSON</span><button type="button" class="copy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre tabindex="0"><code>{"ok": false, "error": {"code": "rate_limited", "message": "too many calls in this minute"}}</code></pre></div>
+<p>Decide by the status and <code>code</code>; <code>message</code> is for people and may change.</p>
+<div class="table three"><table>
+<thead><tr><th>Status</th><th><code>code</code></th><th>What to do</th></tr></thead>
+<tbody>
+<tr><td>400</td><td><code>bad_request</code></td><td>The request cannot be read: broken JSON, text where a number belongs, no picture, bad base64. Fix it; the same call fails again.</td></tr>
+<tr><td>401</td><td><code>unauthorized</code></td><td>Key missing or wrong. Stop and check the key.</td></tr>
+<tr><td>403</td><td><code>company_disabled</code>, <code>company_expired</code></td><td>Your access is switched off or has ended. Stop and contact the operator.</td></tr>
+<tr><td>403</td><td><code>forbidden</code></td><td>This path is not open to companies, or the host of <code>image_url</code> was not found or is not allowed.</td></tr>
+<tr><td>404</td><td><code>not_found</code></td><td>Does not exist, or is not yours.</td></tr>
+<tr><td>405</td><td><code>method_not_allowed</code></td><td>The address does not take this method, for example GET instead of POST.</td></tr>
+<tr><td>408</td><td><code>timeout</code></td><td>The picture took longer than 60 seconds to arrive. Send a smaller one.</td></tr>
+<tr><td>409</td><td><code>conflict</code></td><td>A camera with this id exists already, or the server reads the camera with this name itself.</td></tr>
+<tr><td>413</td><td><code>too_large</code></td><td>Picture too large. Send a smaller one.</td></tr>
+<tr><td>415</td><td><code>unsupported_media_type</code></td><td>Set <code>Content-Type</code>: <code>application/json</code>, <code>multipart/form-data</code> or <code>image/jpeg</code>.</td></tr>
+<tr><td>422</td><td><code>invalid_image</code></td><td>The picture cannot be decoded, or its size is <a href="#8-limits">not allowed</a>. Skip it and go on with the next.</td></tr>
+<tr><td>422</td><td><code>invalid</code></td><td>A value is not allowed; <code>message</code> says which. Fix the request.</td></tr>
+<tr><td>429</td><td><code>rate_limited</code></td><td>Too many calls in this minute. Wait <code>Retry-After</code> seconds. If it happens often, send fewer pictures or ask for a higher limit.</td></tr>
+<tr><td>429</td><td><code>daily_limit</code></td><td>The pictures for today are used up; it goes on at midnight, server time. <code>Retry-After</code> can be hours: tell your user.</td></tr>
+<tr><td>429</td><td><code>camera_limit</code></td><td>Too many cameras at the same time (your registered and your live cameras together). End one or ask for more.</td></tr>
+<tr><td>500</td><td><code>internal</code></td><td>A fault in the server. Try again after a few seconds; if it stays, tell the operator.</td></tr>
+<tr><td>503</td><td><code>busy</code></td><td>The server has more work than it can queue. Wait <code>Retry-After</code> seconds, then send the newest picture.</td></tr>
+<tr><td>503</td><td><code>no_frame</code></td><td>A camera the server reads has no picture yet, or cannot be reached (<code>frame.jpg</code>, <code>snapshot</code>). Look at its <code>last_error</code>.</td></tr>
+</tbody></table></div>
+<ul>
+<li>429 and 503 carry the header <code>Retry-After</code> in seconds. Wait at least that long.</li>
+<li>No connection, a timeout, or 502 and 504 from a proxy: wait 2 seconds, then 4, 8, up to 30, and go on. Do not send the old picture again, send the newest; then fetch missed events with <code>after</code>.</li>
+<li>All other errors stay the same however often you repeat the call.</li>
+</ul>
+<h2 id="8-limits">8. Limits</h2>
+<div class="table"><table>
+<thead><tr><th>What</th><th>Limit</th></tr></thead>
+<tbody>
+<tr><td>Calls per minute, pictures per day, cameras</td><td>set by the operator, see <code>GET /v1/me</code></td></tr>
+<tr><td>Size of one request</td><td>25 MB, unless the operator has changed it</td></tr>
+<tr><td>Picture</td><td>JPEG or PNG (also BMP and WebP); each side 16 to 8192 pixels, at most 40 million pixels in all</td></tr>
+<tr><td>Live camera</td><td>ends 60 seconds after its last picture</td></tr>
+<tr><td>Cameras the server reads itself</td><td>up to 100, at most 3840 x 2160 pixels and 15 pictures per second</td></tr>
+<tr><td><code>GET /v1/events</code></td><td>50 events by default, at most 500 for each call</td></tr>
+<tr><td>Time to answer</td><td>usually well under a second; set your timeout to 30 seconds</td></tr>
+</tbody></table></div>
+<h2 id="9-what-makes-a-camera-good-for-number-plates">9. What makes a camera good for number plates</h2>
+<p>Most unread plates are a matter of the camera, not of the software.</p>
+<ul>
+<li><strong>Size:</strong> the plate must be about <strong>100 pixels wide</strong> in the picture you send, two-line plates of motorcycles 130. A car plate is 50 cm wide, so a picture 1920 pixels wide may show at most about 9.6 m of road, 1280 pixels 6.4 m. Zoom in, or use a camera for each lane.</li>
+<li><strong>Angle:</strong> at most about 30 degrees from the side and from above.</li>
+<li><strong>Shutter:</strong> 1/1000 s or shorter for moving traffic, 1/500 s at a gate. Never leave it on automatic without a limit: at night it goes to 1/25 s and every plate is blurred.</li>
+<li><strong>Night:</strong> a short shutter needs light: infrared or white light on the place where plates are read. Indian plates reflect strongly. When the plate is a white rectangle at night, reduce the infrared light or the exposure.</li>
+<li><strong>Picture:</strong> sharp at the distance of the plate, little compression, wide dynamic range (WDR) off or low.</li>
+<li><strong>Test:</strong> save one picture of a moving vehicle by day and one by night. If you cannot read the plate yourself, neither can the software.</li>
+</ul>
+<h2 id="10-all-calls">10. All calls</h2>
+<div class="table"><table>
+<thead><tr><th>Call</th><th>Purpose</th></tr></thead>
+<tbody>
+<tr><td><code>GET /v1/me</code></td><td>your company, limits and today's use</td></tr>
+<tr><td><code>POST /v1/detect</code></td><td>read one picture</td></tr>
+<tr><td><code>POST /v1/live</code></td><td>one picture of a running video</td></tr>
+<tr><td><code>GET /v1/live</code>, <code>GET /v1/live/{camera_id}</code></td><td>your live cameras</td></tr>
+<tr><td><code>GET /v1/live/{camera_id}/frame.jpg</code></td><td>last picture with boxes</td></tr>
+<tr><td><code>DELETE /v1/live/{camera_id}</code></td><td>end a live camera, get its last events</td></tr>
+<tr><td><code>GET /v1/cameras</code>, <code>POST /v1/cameras</code></td><td>list or add cameras the server reads itself</td></tr>
+<tr><td><code>GET</code>, <code>PATCH</code>, <code>DELETE /v1/cameras/{id}</code></td><td>show, change, remove one</td></tr>
+<tr><td><code>POST /v1/cameras/{id}/start</code>, <code>/stop</code>, <code>/snapshot</code></td><td>switch it; read its current picture now</td></tr>
+<tr><td><code>GET /v1/cameras/{id}/frame.jpg</code>, <code>/mjpeg</code></td><td>last picture, running preview</td></tr>
+<tr><td><code>GET /v1/events</code>, <code>GET /v1/events/{id}</code></td><td>stored vehicles</td></tr>
+<tr><td><code>GET /v1/events/stream</code></td><td>events as they happen (Server-Sent Events)</td></tr>
+<tr><td><code>GET /v1/stats?from=&amp;to=</code></td><td>numbers for a period</td></tr>
+<tr><td><code>GET /v1/watchlist</code>, <code>POST /v1/watchlist</code>, <code>DELETE /v1/watchlist/{id}</code></td><td>plates you want an <code>alert</code> for</td></tr>
+<tr><td><code>GET /v1/webhooks</code>, <code>POST /v1/webhooks</code>, <code>DELETE /v1/webhooks/{id}</code></td><td>your webhooks</td></tr>
+<tr><td><code>POST /v1/webhooks/{id}/test</code>, <code>POST /v1/webhooks/test</code></td><td>send a test to one or all</td></tr>
+<tr><td><code>GET /media/...</code></td><td>pictures of events</td></tr>
+</tbody></table></div>
+<p>All members of all answers are in the <a href="https://anpr.example.com/v1/openapi.json">OpenAPI description</a>; you can load it into Postman, Swagger UI or a code generator.</p>
+</main>
+</div>
+<script>
+(function () {
+  'use strict';
+  var root = document.documentElement;
+
+  /* The address this page was opened from is the base URL: put it into the text and the examples. */
+  var base = location.origin + location.pathname.replace(/\/docs(\.html)?\/?$/, '').replace(/\/+$/, '');
+  if (/^https?:/.test(base)) {
+    var samples = /https:\/\/anpr\.example\.com|http:\/\/127\.0\.0\.1:8090/g;
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      var node = walker.currentNode;
+      if (node.parentNode.nodeName !== 'SCRIPT' && samples.test(node.data)) node.data = node.data.replace(samples, function () { return base; });
+      samples.lastIndex = 0;
+    }
+    document.querySelectorAll('a[href^="https://anpr.example.com"]').forEach(function (a) {
+      a.setAttribute('href', a.getAttribute('href').replace('https://anpr.example.com', function () { return base; }));
+    });
+  }
+
+  /* theme */
+  var themeButton = document.getElementById('theme');
+  function showTheme() {
+    themeButton.querySelector('use').setAttribute('href', root.getAttribute('data-theme') === 'dark' ? '#i-sun' : '#i-moon');
+  }
+  themeButton.addEventListener('click', function () {
+    var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    try { localStorage.setItem('anpr.theme', next); } catch (e) { /* private window: this page only */ }
+    showTheme();
+  });
+  showTheme();
+
+  /* Language tabs: without this script all languages stand below each other. The choice counts for all groups. */
+  var groups = Array.prototype.slice.call(document.querySelectorAll('.tabs'));
+  function choose(language) {
+    groups.forEach(function (group) {
+      var buttons = Array.prototype.slice.call(group.querySelectorAll('[role=tab]'));
+      if (!buttons.some(function (b) { return b.textContent === language; })) return;
+      buttons.forEach(function (b) {
+        var on = b.textContent === language;
+        b.setAttribute('aria-selected', String(on));
+        b.tabIndex = on ? 0 : -1;
+        document.getElementById(b.getAttribute('aria-controls')).hidden = !on;
+      });
+    });
+  }
+  groups.forEach(function (group, g) {
+    var list = document.createElement('div');
+    list.className = 'tablist';
+    list.setAttribute('role', 'tablist');
+    list.setAttribute('aria-label', 'Programming language');
+    var panels = Array.prototype.slice.call(group.querySelectorAll('.code'));
+    panels.forEach(function (panel, p) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = panel.getAttribute('data-language');
+      b.id = 'tab-' + g + '-' + p;
+      panel.id = 'panel-' + g + '-' + p;
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-controls', panel.id);
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('aria-labelledby', b.id);
+      b.addEventListener('click', function () {
+        var before = b.getBoundingClientRect().top;
+        choose(b.textContent);
+        window.scrollBy(0, b.getBoundingClientRect().top - before);
+      });
+      list.appendChild(b);
+    });
+    list.addEventListener('keydown', function (e) {
+      var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (!step) return;
+      var buttons = Array.prototype.slice.call(list.children);
+      var next = buttons[(buttons.indexOf(document.activeElement) + step + buttons.length) % buttons.length];
+      choose(next.textContent);
+      next.focus();
+      e.preventDefault();
+    });
+    group.insertBefore(list, group.firstChild);
+  });
+  choose('C#');
+
+  /* copy buttons */
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+    return new Promise(function (done, failed) { /* plain http: the clipboard interface is not there */
+      var area = document.createElement('textarea');
+      area.value = text;
+      area.style.cssText = 'position:fixed;left:-9999px;top:0';
+      document.body.appendChild(area);
+      area.select();
+      var ok = document.execCommand('copy');
+      area.remove();
+      if (ok) done(); else failed(new Error('copy refused'));
+    });
+  }
+  document.querySelectorAll('.copy').forEach(function (b) {
+    b.addEventListener('click', function () {
+      copyText(b.closest('.code').querySelector('pre').textContent).then(function () { return 'Copied'; }, function () { return 'Not possible'; })
+        .then(function (word) {
+          b.classList.toggle('done', word === 'Copied');
+          b.querySelector('use').setAttribute('href', word === 'Copied' ? '#i-check' : '#i-copy');
+          b.lastElementChild.textContent = word;
+          clearTimeout(b.timer);
+          b.timer = setTimeout(function () {
+            b.classList.remove('done');
+            b.querySelector('use').setAttribute('href', '#i-copy');
+            b.lastElementChild.textContent = 'Copy';
+          }, 1600);
+        });
+    });
+  });
+
+  /* contents: closed on small screens, and the current section is marked */
+  var toc = document.querySelector('.toc');
+  var small = window.matchMedia('(max-width: 960px)');
+  function fold() { toc.open = !small.matches; }
+  fold();
+  small.addEventListener('change', fold);
+  var links = Array.prototype.slice.call(toc.querySelectorAll('a'));
+  links.forEach(function (a) { a.addEventListener('click', function () { if (small.matches) toc.open = false; }); });
+  var heads = links.map(function (a) { return document.getElementById(a.getAttribute('href').slice(1)); });
+  function mark() {
+    var current = 0;
+    heads.forEach(function (h, i) { if (h.getBoundingClientRect().top < 140) current = i; });
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) current = heads.length - 1;
+    links.forEach(function (a, i) { if (i === current) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); });
+  }
+  var waiting = false;
+  window.addEventListener('scroll', function () {
+    if (waiting) return;
+    waiting = true;
+    requestAnimationFrame(function () { waiting = false; mark(); });
+  }, { passive: true });
+  mark();
+})();
+</script>
+</body>
+</html>

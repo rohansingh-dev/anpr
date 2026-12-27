@@ -1,0 +1,4655 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "ANPR API",
+  "version": "1.0.0",
+  "summary": "Reads Indian number plates: send pictures as JSON, get plates and vehicles as JSON.",
+  "description": "The guide with complete programs is at `/docs` of the same address.\n\nEvery call needs your API key. Camera names: you send `gate-1`, answers contain `acme.gate-1` (company id in front). Members may be added within v1: ignore names you do not know."
+ },
+ "servers": [
+  {
+   "url": "/",
+   "description": "The address this file was loaded from"
+  }
+ ],
+ "security": [
+  {
+   "ApiKey": []
+  },
+  {
+   "Bearer": []
+  }
+ ],
+ "tags": [
+  {
+   "name": "Service",
+   "description": "Address, key and limits"
+  },
+  {
+   "name": "Pictures",
+   "description": "Single pictures"
+  },
+  {
+   "name": "Live",
+   "description": "The running video of a camera, picture by picture"
+  },
+  {
+   "name": "Cameras",
+   "description": "Cameras the server reads itself"
+  },
+  {
+   "name": "Events",
+   "description": "Stored vehicles"
+  },
+  {
+   "name": "Watch list",
+   "description": "Plates you want an alert for"
+  },
+  {
+   "name": "Webhooks",
+   "description": "Events sent to your address"
+  }
+ ],
+ "paths": {
+  "/v1": {
+   "get": {
+    "operationId": "getInfo",
+    "tags": [
+     "Service"
+    ],
+    "summary": "Version and addresses of the service",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "service": {
+           "type": "string"
+          },
+          "version": {
+           "type": "string"
+          },
+          "base_url": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "ok"
+         ],
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/v1/me": {
+   "get": {
+    "operationId": "getMe",
+    "tags": [
+     "Service"
+    ],
+    "summary": "Your company, its limits and today's use",
+    "description": "The first call: checks address and key.",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Me"
+        },
+        "example": {
+         "ok": true,
+         "role": "company",
+         "company": {
+          "id": "acme",
+          "name": "Acme Vision"
+         },
+         "key": {
+          "id": "key_5b1f0c",
+          "name": "Main"
+         },
+         "base_url": "https://anpr.example.com",
+         "docs_url": "https://anpr.example.com/docs",
+         "limits": {
+          "requests_per_minute": 1200,
+          "images_per_day": 0,
+          "max_cameras": 4,
+          "expires_ms": null
+         },
+         "today": {
+          "requests": 5210,
+          "images": 5180,
+          "plates": 412,
+          "errors": 3
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/v1/detect": {
+   "post": {
+    "operationId": "detect",
+    "tags": [
+     "Pictures"
+    ],
+    "summary": "Read the plates in one picture",
+    "description": "JSON, a form, or the picture itself as body (then without options).",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DetectRequest"
+       },
+       "example": {
+        "image_base64": "/9j/4AAQSkZJRgABAQ...",
+        "detail": false
+       }
+      },
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/DetectForm"
+       }
+      },
+      "image/jpeg": {
+       "schema": {}
+      },
+      "image/png": {
+       "schema": {}
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DetectAnswer"
+        },
+        "example": {
+         "ok": true,
+         "results": [
+          {
+           "plate": "KA05MN1234",
+           "status": "read",
+           "confidence": 0.97,
+           "state": "KA",
+           "state_name": "Karnataka",
+           "plate_box": [
+            812,
+            640,
+            1010,
+            702
+           ],
+           "vehicle": "car",
+           "vehicle_confidence": 0.93,
+           "color": "white",
+           "vehicle_box": [
+            601,
+            300,
+            1204,
+            760
+           ]
+          }
+         ],
+         "timing_ms": {
+          "decode": 6.2,
+          "detect": 48.0,
+          "verify": 2.9,
+          "ocr": 38.5,
+          "total": 101.7
+         },
+         "image": null
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "408": {
+      "$ref": "#/components/responses/Timeout"
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     },
+     "415": {
+      "$ref": "#/components/responses/UnsupportedMediaType"
+     },
+     "422": {
+      "$ref": "#/components/responses/Invalid"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     },
+     "503": {
+      "$ref": "#/components/responses/Busy"
+     }
+    }
+   }
+  },
+  "/v1/live": {
+   "get": {
+    "operationId": "listLive",
+    "tags": [
+     "Live"
+    ],
+    "summary": "Your running live cameras",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "cameras": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/LiveCamera"
+           }
+          }
+         },
+         "required": [
+          "ok",
+          "cameras"
+         ]
+        },
+        "example": {
+         "ok": true,
+         "cameras": [
+          {
+           "camera_id": "acme.gate-1",
+           "company": "acme",
+           "frames": 5120,
+           "analysed": 2210,
+           "events": 34,
+           "fps": 4.9,
+           "width": 1920,
+           "height": 1080,
+           "first_ms": 1798014601123,
+           "last_ms": 1798015646123,
+           "avg_ms": 52.3,
+           "vehicles_now": 1,
+           "plate_width_px": 88,
+           "advice": "Plates are only about 88 pixels wide; zoom in until they are 100 or more."
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   },
+   "post": {
+    "operationId": "sendLivePicture",
+    "tags": [
+     "Live"
+    ],
+    "summary": "One picture of a running video",
+    "description": "Send 4 to 10 pictures per second for each camera, each after the answer to the one before, over one open connection. No registration needed: a live camera starts with its first picture and ends 60 seconds after its last. What it still knew comes with the first answer when it starts again within 24 hours. After a lost answer, or when `frame` is 1, fetch missed events with `GET /v1/events?after=`.",
+    "parameters": [
+     {
+      "name": "camera_id",
+      "in": "query",
+      "description": "With a raw picture as body: Your name for the camera.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "ts_ms",
+      "in": "query",
+      "description": "With a raw picture as body: When the picture was taken, Unix time in milliseconds. Default: now.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "roi",
+      "in": "query",
+      "description": "With a raw picture as body: Look only at this part of the picture: `[x1, y1, x2, y2]`, values 0 to 1.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "detect_mode",
+      "in": "query",
+      "description": "With a raw picture as body: `vehicle_first`: find vehicles, then plates inside them. `full_frame`: for close-up pictures in which the vehicle is not fully visible. Default: the server's setting.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "vehicle_first",
+        "full_frame"
+       ]
+      }
+     },
+     {
+      "name": "save",
+      "in": "query",
+      "description": "With a raw picture as body: Store finished vehicles as events with pictures.",
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LiveRequest"
+       },
+       "example": {
+        "camera_id": "gate-1",
+        "ts_ms": 1798014601123,
+        "image_base64": "/9j/4AAQSkZJRgABAQ..."
+       }
+      },
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/LiveForm"
+       }
+      },
+      "image/jpeg": {
+       "schema": {}
+      },
+      "image/png": {
+       "schema": {}
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LiveAnswer"
+        },
+        "example": {
+         "ok": true,
+         "camera_id": "acme.gate-1",
+         "frame": 57,
+         "analysed": true,
+         "image": {
+          "width": 1920,
+          "height": 1080
+         },
+         "results": [
+          {
+           "plate": "KA05MN1234",
+           "status": "confirmed",
+           "confidence": 0.97,
+           "state": "KA",
+           "state_name": "Karnataka",
+           "plate_box": [
+            812,
+            640,
+            1010,
+            702
+           ],
+           "vehicle": "car",
+           "vehicle_confidence": 0.93,
+           "color": "white",
+           "vehicle_box": [
+            601,
+            300,
+            1204,
+            760
+           ],
+           "track_id": 7
+          }
+         ],
+         "events": [
+          {
+           "id": "evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c",
+           "seq": 1042,
+           "camera_id": "acme.gate-1",
+           "source": "live",
+           "ts_ms": 1798014601123,
+           "ts": "2026-12-23T08:30:01.123Z",
+           "plate_text": "KA05MN1234",
+           "plate_raw": "KA05MN1234",
+           "plate_conf": 0.94,
+           "plate_valid": true,
+           "plate_format": "standard",
+           "state_code": "KA",
+           "vehicle_type": "car",
+           "vehicle_type_conf": 0.91,
+           "vehicle_color": "white",
+           "vehicle_color_conf": 0.58,
+           "direction": "approaching",
+           "votes": 3,
+           "reads": 4,
+           "vehicle_bbox": [
+            412.0,
+            220.0,
+            1240.0,
+            890.0
+           ],
+           "plate_bbox": [
+            702.0,
+            690.0,
+            902.0,
+            742.0
+           ],
+           "image_w": 1920,
+           "image_h": 1080,
+           "full_image": "acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_full.jpg",
+           "annotated_image": "acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_annotated.jpg",
+           "plate_image": "acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_plate.jpg",
+           "vehicle_image": "acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_vehicle.jpg",
+           "watchlist_hits": [],
+           "extra": {
+            "plate_status": "confirmed",
+            "track_id": 7
+           },
+           "full_image_url": "/media/acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_full.jpg",
+           "annotated_image_url": "/media/acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_annotated.jpg",
+           "plate_image_url": "/media/acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_plate.jpg",
+           "vehicle_image_url": "/media/acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_vehicle.jpg",
+           "plate_status": "confirmed"
+          }
+         ],
+         "timing_ms": {
+          "decode": 6.1,
+          "detect": 35.0,
+          "ocr": 8.2,
+          "total": 51.0
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "408": {
+      "$ref": "#/components/responses/Timeout"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     },
+     "415": {
+      "$ref": "#/components/responses/UnsupportedMediaType"
+     },
+     "422": {
+      "$ref": "#/components/responses/Invalid"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     },
+     "503": {
+      "$ref": "#/components/responses/Busy"
+     }
+    }
+   }
+  },
+  "/v1/live/{camera_id}": {
+   "parameters": [
+    {
+     "name": "camera_id",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     },
+     "description": "`gate-1` or `acme.gate-1`"
+    }
+   ],
+   "get": {
+    "operationId": "getLive",
+    "tags": [
+     "Live"
+    ],
+    "summary": "One live camera",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "camera": {
+           "$ref": "#/components/schemas/LiveCamera"
+          }
+         },
+         "required": [
+          "ok",
+          "camera"
+         ]
+        },
+        "example": {
+         "ok": true,
+         "camera": {
+          "camera_id": "acme.gate-1",
+          "company": "acme",
+          "frames": 5120,
+          "analysed": 2210,
+          "events": 34,
+          "fps": 4.9,
+          "width": 1920,
+          "height": 1080,
+          "first_ms": 1798014601123,
+          "last_ms": 1798015646123,
+          "avg_ms": 52.3,
+          "vehicles_now": 1,
+          "plate_width_px": 88,
+          "advice": "Plates are only about 88 pixels wide; zoom in until they are 100 or more."
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   },
+   "delete": {
+    "operationId": "endLive",
+    "tags": [
+     "Live"
+    ],
+    "summary": "End a live camera now",
+    "description": "Returns the last events.",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "events": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Event"
+           }
+          }
+         },
+         "required": [
+          "ok",
+          "events"
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/v1/live/{camera_id}/frame.jpg": {
+   "parameters": [
+    {
+     "name": "camera_id",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     },
+     "description": "`gate-1` or `acme.gate-1`"
+    }
+   ],
+   "get": {
+    "operationId": "getLiveFrame",
+    "tags": [
+     "Live"
+    ],
+    "summary": "Last picture with boxes",
+    "responses": {
+     "200": {
+      "description": "The picture",
+      "content": {
+       "image/jpeg": {
+        "schema": {}
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     },
+     "503": {
+      "$ref": "#/components/responses/Busy"
+     }
+    }
+   }
+  },
+  "/v1/cameras": {
+   "get": {
+    "operationId": "listCameras",
+    "tags": [
+     "Cameras"
+    ],
+    "summary": "Cameras the server reads itself",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "cameras": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Camera"
+           }
+          }
+         },
+         "required": [
+          "ok",
+          "cameras"
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   },
+   "post": {
+    "operationId": "addCamera",
+    "tags": [
+     "Cameras"
+    ],
+    "summary": "Add a camera and start it",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewCamera"
+       },
+       "example": {
+        "id": "gate-2",
+        "name": "Exit gate",
+        "url": "rtsp://user:password@203.0.113.20:554/stream1",
+        "fps": 6
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Added",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "camera": {
+           "$ref": "#/components/schemas/Camera"
+          }
+         },
+         "required": [
+          "ok",
+          "camera"
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     },
+     "422": {
+      "$ref": "#/components/responses/Invalid"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/v1/cameras/{id}": {
+   "parameters": [
+    {
+     "name": "id",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     },
+     "description": "`gate-2` or `acme.gate-2`"
+    }
+   ],
+   "get": {
+    "operationId": "getCamera",
+    "tags": [
+     "Cameras"
+    ],
+    "summary": "One camera",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "camera": {
+           "$ref": "#/components/schemas/Camera"
+          }
+         },
+         "required": [
+          "ok",
+          "camera"
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   },
+   "patch": {
+    "operationId": "changeCamera",
+    "tags": [
+     "Cameras"
+    ],
+    "summary": "Change settings (restarts the camera)",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CameraSettings"
+       },
+       "example": {
+        "fps": 4
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "camera": {
+           "$ref": "#/components/schemas/Camera"
+          }
+         },
+         "required": [
+          "ok",
+          "camera"
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     },
+     "422": {
+      "$ref": "#/components/responses/Invalid"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   },
+   "delete": {
+    "operationId": "deleteCamera",
+    "tags": [
+     "Cameras"
+    ],
+    "summary": "Remove a camera; its events stay",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          }
+         },
+         "required": [
+          "ok"
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/v1/cameras/{id}/start": {
+   "parameters": [
+    {
+     "name": "id",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     },
+     "description": "`gate-2` or `acme.gate-2`"
+    }
+   ],
+   "post": {
+    "operationId": "startCamera",
+    "tags": [
+     "Cameras"
+    ],
+    "summary": "Start the camera",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "camera": {
+           "$ref": "#/components/schemas/Camera"
+          }
+         },
+         "required": [
+          "ok",
+          "camera"
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/v1/cameras/{id}/stop": {
+   "parameters": [
+    {
+     "name": "id",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     },
+     "description": "`gate-2` or `acme.gate-2`"
+    }
+   ],
+   "post": {
+    "operationId": "stopCamera",
+    "tags": [
+     "Cameras"
+    ],
+    "summary": "Stop the camera",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "camera": {
+           "$ref": "#/components/schemas/Camera"
+          }
+         },
+         "required": [
+          "ok",
+          "camera"
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/v1/cameras/{id}/snapshot": {
+   "parameters": [
+    {
+     "name": "id",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     },
+     "description": "`gate-2` or `acme.gate-2`"
+    }
+   ],
+   "post": {
+    "operationId": "snapshot",
+    "tags": [
+     "Cameras"
+    ],
+    "summary": "Read the camera's current picture now",
+    "description": "The options of `/v1/detect`; `save` is `true` here unless you say otherwise.",
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "camera_id": {
+          "type": "string",
+          "description": "Name for stored events.",
+          "default": "api"
+         },
+         "ocr": {
+          "type": "boolean",
+          "description": "`false`: find plates without reading them.",
+          "default": true
+         },
+         "plate_conf": {
+          "type": "number",
+          "description": "Threshold for finding plates (default: the server's setting).",
+          "minimum": 0,
+          "maximum": 1
+         },
+         "vehicle_conf": {
+          "type": "number",
+          "description": "Threshold for finding vehicles (default: the server's setting).",
+          "minimum": 0,
+          "maximum": 1
+         },
+         "roi": {
+          "type": "array",
+          "items": {
+           "type": "number",
+           "minimum": 0,
+           "maximum": 1
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "Look only at this part of the picture: `[x1, y1, x2, y2]`, values 0 to 1.",
+          "examples": [
+           [
+            0,
+            0.3,
+            1,
+            1
+           ]
+          ]
+         },
+         "detect_mode": {
+          "type": "string",
+          "description": "`vehicle_first`: find vehicles, then plates inside them. `full_frame`: for close-up pictures in which the vehicle is not fully visible. Default: the server's setting.",
+          "enum": [
+           "vehicle_first",
+           "full_frame"
+          ]
+         },
+         "annotate": {
+          "type": "boolean",
+          "description": "Store the picture and a copy with boxes; their addresses are in `image`.",
+          "default": false
+         },
+         "save": {
+          "type": "boolean",
+          "default": true
+         },
+         "detail": {
+          "type": "boolean",
+          "description": "`false` leaves out the long `scene` object.",
+          "default": true
+         }
+        }
+       },
+       "example": {
+        "annotate": true
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DetectAnswer"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Invalid"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     },
+     "503": {
+      "$ref": "#/components/responses/NoFrame"
+     }
+    }
+   }
+  },
+  "/v1/cameras/{id}/frame.jpg": {
+   "parameters": [
+    {
+     "name": "id",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     },
+     "description": "`gate-2` or `acme.gate-2`"
+    }
+   ],
+   "get": {
+    "operationId": "getCameraFrame",
+    "tags": [
+     "Cameras"
+    ],
+    "summary": "Last picture",
+    "parameters": [
+     {
+      "name": "annotate",
+      "in": "query",
+      "description": "`0`: without boxes",
+      "schema": {
+       "type": "string",
+       "default": "1"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The picture",
+      "content": {
+       "image/jpeg": {
+        "schema": {}
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     },
+     "503": {
+      "$ref": "#/components/responses/NoFrame"
+     }
+    }
+   }
+  },
+  "/v1/cameras/{id}/mjpeg": {
+   "parameters": [
+    {
+     "name": "id",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     },
+     "description": "`gate-2` or `acme.gate-2`"
+    }
+   ],
+   "get": {
+    "operationId": "getCameraVideo",
+    "tags": [
+     "Cameras"
+    ],
+    "summary": "Running preview",
+    "parameters": [
+     {
+      "name": "fps",
+      "in": "query",
+      "description": "Pictures per second",
+      "schema": {
+       "type": "number",
+       "minimum": 0.5,
+       "maximum": 15,
+       "default": 5
+      }
+     },
+     {
+      "name": "annotate",
+      "in": "query",
+      "description": "`0`: without boxes",
+      "schema": {
+       "type": "string",
+       "default": "1"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "JPEG pictures without end",
+      "content": {
+       "multipart/x-mixed-replace": {
+        "schema": {}
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/v1/cameras/{id}/zones": {
+   "parameters": [
+    {
+     "name": "id",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     },
+     "description": "`gate-2` or `acme.gate-2`"
+    }
+   ],
+   "get": {
+    "operationId": "getCameraZones",
+    "tags": [
+     "Cameras"
+    ],
+    "summary": "A note about learnt zones (for information only)",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "note": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "ok",
+          "note"
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/v1/events": {
+   "get": {
+    "operationId": "listEvents",
+    "tags": [
+     "Events"
+    ],
+    "summary": "Stored events",
+    "description": "Newest first; with `after` oldest first, for polling and for fetching what was missed.",
+    "parameters": [
+     {
+      "name": "after",
+      "in": "query",
+      "description": "Events after this `seq`, **oldest first**. Ask again with `next_after`. `0`, or a number higher than any the server has: from the beginning.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "before",
+      "in": "query",
+      "description": "Next page without `after`: events before this `seq`.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "description": "How many.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 500,
+       "default": 50
+      }
+     },
+     {
+      "name": "camera_id",
+      "in": "query",
+      "description": "Only this camera.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "plate",
+      "in": "query",
+      "description": "This plate, or a beginning such as `KA05*`.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "fuzzy",
+      "in": "query",
+      "description": "Also similar plates.",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "description": "Unix time or RFC 3339.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "description": "Unix time or RFC 3339.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "vehicle_type",
+      "in": "query",
+      "description": "For example `car`.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "color",
+      "in": "query",
+      "description": "For example `white`.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "valid_only",
+      "in": "query",
+      "description": "Only valid Indian formats.",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "confirmed_only",
+      "in": "query",
+      "description": "Only confirmed plates.",
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "events": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Event"
+           }
+          },
+          "next_after": {
+           "type": "integer",
+           "description": "With `after`: the number to ask with next time."
+          },
+          "next_before": {
+           "type": [
+            "integer",
+            "null"
+           ],
+           "description": "Without `after`: `before` for the next page; `null` = no more."
+          }
+         },
+         "required": [
+          "ok",
+          "events"
+         ]
+        },
+        "example": {
+         "ok": true,
+         "events": [
+          {
+           "id": "evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c",
+           "seq": 1042,
+           "camera_id": "acme.gate-1",
+           "source": "live",
+           "ts_ms": 1798014601123,
+           "ts": "2026-12-23T08:30:01.123Z",
+           "plate_text": "KA05MN1234",
+           "plate_raw": "KA05MN1234",
+           "plate_conf": 0.94,
+           "plate_valid": true,
+           "plate_format": "standard",
+           "state_code": "KA",
+           "vehicle_type": "car",
+           "vehicle_type_conf": 0.91,
+           "vehicle_color": "white",
+           "vehicle_color_conf": 0.58,
+           "direction": "approaching",
+           "votes": 3,
+           "reads": 4,
+           "vehicle_bbox": [
+            412.0,
+            220.0,
+            1240.0,
+            890.0
+           ],
+           "plate_bbox": [
+            702.0,
+            690.0,
+            902.0,
+            742.0
+           ],
+           "image_w": 1920,
+           "image_h": 1080,
+           "full_image": "acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_full.jpg",
+           "annotated_image": "acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_annotated.jpg",
+           "plate_image": "acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_plate.jpg",
+           "vehicle_image": "acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_vehicle.jpg",
+           "watchlist_hits": [],
+           "extra": {
+            "plate_status": "confirmed",
+            "track_id": 7
+           },
+           "full_image_url": "/media/acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_full.jpg",
+           "annotated_image_url": "/media/acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_annotated.jpg",
+           "plate_image_url": "/media/acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_plate.jpg",
+           "vehicle_image_url": "/media/acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_vehicle.jpg",
+           "plate_status": "confirmed"
+          }
+         ],
+         "next_after": 1042
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/v1/events/{id}": {
+   "parameters": [
+    {
+     "name": "id",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     },
+     "description": "`evt_...`"
+    }
+   ],
+   "get": {
+    "operationId": "getEvent",
+    "tags": [
+     "Events"
+    ],
+    "summary": "One event",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "event": {
+           "$ref": "#/components/schemas/Event"
+          }
+         },
+         "required": [
+          "ok",
+          "event"
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/v1/events/stream": {
+   "get": {
+    "operationId": "streamEvents",
+    "tags": [
+     "Events"
+    ],
+    "summary": "Events as they happen (Server-Sent Events)",
+    "description": "Nothing is repeated after a break: catch up with `GET /v1/events?after=`.",
+    "parameters": [
+     {
+      "name": "camera_id",
+      "in": "query",
+      "description": "Only this camera.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "unconfirmed",
+      "in": "query",
+      "description": "`false`: without `vehicle` messages.",
+      "schema": {
+       "type": "boolean",
+       "default": true
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Messages `plate`, `alert`, `vehicle` (an Event each), `camera`, `lagged`; `: ping` every 15 seconds",
+      "content": {
+       "text/event-stream": {
+        "schema": {
+         "type": "string"
+        },
+        "example": "event: plate\ndata: {\"id\":\"evt_3f2a...\",\"plate_text\":\"KA05MN1234\"}\n\n: ping\n\n"
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/v1/stats": {
+   "get": {
+    "operationId": "getStats",
+    "tags": [
+     "Events"
+    ],
+    "summary": "Numbers for a period",
+    "parameters": [
+     {
+      "name": "from",
+      "in": "query",
+      "description": "Default: 24 hours ago.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "description": "Default: now.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "from_ms": {
+           "type": "integer",
+           "description": "Unix time in milliseconds"
+          },
+          "to_ms": {
+           "type": "integer",
+           "description": "Unix time in milliseconds"
+          },
+          "stats": {
+           "type": "object",
+           "description": "Totals, by type, camera, colour, status and hour, top plates, read rate.",
+           "additionalProperties": true
+          }
+         },
+         "required": [
+          "ok",
+          "from_ms",
+          "to_ms",
+          "stats"
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/v1/watchlist": {
+   "get": {
+    "operationId": "listWatch",
+    "tags": [
+     "Watch list"
+    ],
+    "summary": "Your watch list",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "entries": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/WatchEntry"
+           }
+          }
+         },
+         "required": [
+          "ok",
+          "entries"
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   },
+   "post": {
+    "operationId": "addWatch",
+    "tags": [
+     "Watch list"
+    ],
+    "summary": "Add a plate, or change its entry",
+    "description": "A confirmed plate from the list is sent as `alert`.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewWatchEntry"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Saved",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "entry": {
+           "$ref": "#/components/schemas/WatchEntry"
+          }
+         },
+         "required": [
+          "ok",
+          "entry"
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     },
+     "422": {
+      "$ref": "#/components/responses/Invalid"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/v1/watchlist/{id}": {
+   "parameters": [
+    {
+     "name": "id",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "integer"
+     }
+    }
+   ],
+   "delete": {
+    "operationId": "deleteWatch",
+    "tags": [
+     "Watch list"
+    ],
+    "summary": "Remove an entry",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          }
+         },
+         "required": [
+          "ok"
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/v1/webhooks": {
+   "get": {
+    "operationId": "listWebhooks",
+    "tags": [
+     "Webhooks"
+    ],
+    "summary": "Your webhooks and how deliveries go",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "endpoints": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Hook"
+           }
+          }
+         },
+         "required": [
+          "ok",
+          "endpoints"
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   },
+   "post": {
+    "operationId": "addWebhook",
+    "tags": [
+     "Webhooks"
+    ],
+    "summary": "Have events sent to your address",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewHook"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "You had this `url` already; it was updated",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "endpoint": {
+           "$ref": "#/components/schemas/Hook"
+          },
+          "secret": {
+           "type": "string",
+           "description": "Shown only here."
+          }
+         },
+         "required": [
+          "ok",
+          "endpoint",
+          "secret"
+         ]
+        }
+       }
+      }
+     },
+     "201": {
+      "description": "Added",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          },
+          "endpoint": {
+           "$ref": "#/components/schemas/Hook"
+          },
+          "secret": {
+           "type": "string",
+           "description": "Shown only here."
+          }
+         },
+         "required": [
+          "ok",
+          "endpoint",
+          "secret"
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     },
+     "422": {
+      "$ref": "#/components/responses/Invalid"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    },
+    "callbacks": {
+     "event": {
+      "{$request.body#/url}": {
+       "post": {
+        "summary": "One event",
+        "description": "Check `X-ANPR-Signature`: `sha256=` + hex HMAC-SHA256(secret, `<X-ANPR-Timestamp>.<body>`). Not answered with 2xx within 5 seconds: tried again, 10 times in all.",
+        "security": [],
+        "parameters": [
+         {
+          "name": "X-ANPR-Event",
+          "in": "header",
+          "required": true,
+          "description": "`plate`, `alert` or `test`",
+          "schema": {
+           "type": "string"
+          }
+         },
+         {
+          "name": "X-ANPR-Delivery",
+          "in": "header",
+          "required": true,
+          "description": "The same for every attempt of one delivery",
+          "schema": {
+           "type": "string"
+          }
+         },
+         {
+          "name": "X-ANPR-Timestamp",
+          "in": "header",
+          "required": true,
+          "description": "Unix time of this attempt in milliseconds",
+          "schema": {
+           "type": "string"
+          }
+         },
+         {
+          "name": "X-ANPR-Signature",
+          "in": "header",
+          "required": true,
+          "description": "`sha256=...`",
+          "schema": {
+           "type": "string"
+          }
+         },
+         {
+          "name": "X-ANPR-Attempt",
+          "in": "header",
+          "required": true,
+          "description": "1, 2, 3, ...",
+          "schema": {
+           "type": "string"
+          }
+         }
+        ],
+        "requestBody": {
+         "required": true,
+         "content": {
+          "application/json": {
+           "schema": {
+            "anyOf": [
+             {
+              "$ref": "#/components/schemas/Event"
+             },
+             {
+              "$ref": "#/components/schemas/TestMessage"
+             }
+            ]
+           }
+          }
+         }
+        },
+        "responses": {
+         "2XX": {
+          "description": "Received"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/webhooks/{id}": {
+   "parameters": [
+    {
+     "name": "id",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     },
+     "description": "`wh_...`"
+    }
+   ],
+   "delete": {
+    "operationId": "deleteWebhook",
+    "tags": [
+     "Webhooks"
+    ],
+    "summary": "Remove a webhook",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          }
+         },
+         "required": [
+          "ok"
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/v1/webhooks/{id}/test": {
+   "parameters": [
+    {
+     "name": "id",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     },
+     "description": "`wh_...`"
+    }
+   ],
+   "post": {
+    "operationId": "testWebhook",
+    "tags": [
+     "Webhooks"
+    ],
+    "summary": "Send a test message to one webhook",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          }
+         },
+         "required": [
+          "ok"
+         ],
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/v1/webhooks/test": {
+   "post": {
+    "operationId": "testWebhooks",
+    "tags": [
+     "Webhooks"
+    ],
+    "summary": "Send a test message to all your webhooks",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ok": {
+           "type": "boolean",
+           "const": true
+          }
+         },
+         "required": [
+          "ok"
+         ],
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/media/{path}": {
+   "parameters": [
+    {
+     "name": "path",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     },
+     "description": "As in the `..._image_url` members of an event; contains `/`."
+    }
+   ],
+   "get": {
+    "operationId": "getMedia",
+    "tags": [
+     "Events"
+    ],
+    "summary": "Picture of an event",
+    "responses": {
+     "200": {
+      "description": "The picture",
+      "content": {
+       "image/jpeg": {
+        "schema": {}
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    }
+   }
+  },
+  "/v1/health": {
+   "get": {
+    "operationId": "getHealth",
+    "tags": [
+     "Service"
+    ],
+    "summary": "Is the service running? (no key needed)",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "status": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "status"
+         ],
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    },
+    "security": []
+   }
+  },
+  "/v1/ready": {
+   "get": {
+    "operationId": "getReady",
+    "tags": [
+     "Service"
+    ],
+    "summary": "Can it read plates now? (no key needed)",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ready": {
+           "type": "boolean"
+          }
+         },
+         "required": [
+          "ready"
+         ]
+        }
+       }
+      }
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     },
+     "503": {
+      "description": "Not ready",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "ready": {
+           "type": "boolean"
+          }
+         },
+         "required": [
+          "ready"
+         ]
+        }
+       }
+      }
+     }
+    },
+    "security": []
+   }
+  },
+  "/v1/openapi.json": {
+   "get": {
+    "operationId": "getOpenApi",
+    "tags": [
+     "Service"
+    ],
+    "summary": "This description (no key needed)",
+    "responses": {
+     "200": {
+      "description": "Done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "500": {
+      "$ref": "#/components/responses/Internal"
+     }
+    },
+    "security": []
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "ApiKey": {
+    "type": "apiKey",
+    "in": "header",
+    "name": "X-API-Key"
+   },
+   "Bearer": {
+    "type": "http",
+    "scheme": "bearer"
+   }
+  },
+  "responses": {
+   "BadRequest": {
+    "description": "The request cannot be read (broken JSON, a wrong type, no picture); the same call fails again",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      },
+      "examples": {
+       "bad_request": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "bad_request",
+          "message": "image_base64 is not valid base64"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "Unauthorized": {
+    "description": "Key missing or wrong",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      },
+      "examples": {
+       "unauthorized": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "unauthorized",
+          "message": "invalid API key"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "Forbidden": {
+    "description": "Access switched off or ended, not open to companies, or the host of `image_url` was not found or is not allowed",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      },
+      "examples": {
+       "company_disabled": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "company_disabled",
+          "message": "access is switched off"
+         }
+        }
+       },
+       "company_expired": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "company_expired",
+          "message": "access has ended"
+         }
+        }
+       },
+       "forbidden": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "forbidden",
+          "message": "not open to companies"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "NotFound": {
+    "description": "Does not exist, or is not yours",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      },
+      "examples": {
+       "not_found": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "not_found",
+          "message": "camera not found"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "Conflict": {
+    "description": "Exists already, or the server reads the camera with this name itself",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      },
+      "examples": {
+       "conflict": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "conflict",
+          "message": "camera 'acme.gate-2' already exists"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "TooLarge": {
+    "description": "Request too large",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      },
+      "examples": {
+       "too_large": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "too_large",
+          "message": "the request is too large"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "UnsupportedMediaType": {
+    "description": "Wrong Content-Type",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      },
+      "examples": {
+       "unsupported_media_type": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "unsupported_media_type",
+          "message": "send JSON, multipart/form-data or a raw image/* body"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "Invalid": {
+    "description": "A value is not allowed, or the picture cannot be decoded or has a size that is not allowed",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      },
+      "examples": {
+       "invalid_image": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "invalid_image",
+          "message": "the picture cannot be decoded"
+         }
+        }
+       },
+       "invalid": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "invalid",
+          "message": "fps must be between 0.2 and 30"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "TooMany": {
+    "description": "A limit of your company is reached",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      },
+      "examples": {
+       "rate_limited": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "rate_limited",
+          "message": "too many calls in this minute"
+         }
+        }
+       },
+       "daily_limit": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "daily_limit",
+          "message": "no more pictures today"
+         }
+        }
+       },
+       "camera_limit": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "camera_limit",
+          "message": "too many cameras at the same time"
+         }
+        }
+       }
+      }
+     }
+    },
+    "headers": {
+     "Retry-After": {
+      "description": "Wait this many seconds.",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    }
+   },
+   "Internal": {
+    "description": "A fault in the server",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      },
+      "examples": {
+       "internal": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "internal",
+          "message": "internal error (see server log)"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "Busy": {
+    "description": "More work than the server can queue",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      },
+      "examples": {
+       "busy": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "busy",
+          "message": "the server is busy"
+         }
+        }
+       }
+      }
+     }
+    },
+    "headers": {
+     "Retry-After": {
+      "description": "Wait this many seconds.",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    }
+   },
+   "Timeout": {
+    "description": "The picture took longer than 60 seconds to arrive",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      },
+      "examples": {
+       "timeout": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "timeout",
+          "message": "the picture did not arrive within 60 seconds"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "NoFrame": {
+    "description": "No picture from the camera (`no_frame`), or more work than the server can queue (`busy`)",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      },
+      "examples": {
+       "no_frame": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "no_frame",
+          "message": "no picture from this camera yet"
+         }
+        }
+       },
+       "busy": {
+        "value": {
+         "ok": false,
+         "error": {
+          "code": "busy",
+          "message": "the server is busy"
+         }
+        }
+       }
+      }
+     }
+    },
+    "headers": {
+     "Retry-After": {
+      "description": "Wait this many seconds.",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    }
+   }
+  },
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "description": "Every error has this form.",
+    "properties": {
+     "ok": {
+      "type": "boolean",
+      "const": false
+     },
+     "error": {
+      "type": "object",
+      "properties": {
+       "code": {
+        "type": "string",
+        "description": "Decide by this. See the table of codes in the guide."
+       },
+       "message": {
+        "type": "string",
+        "description": "For people; may change."
+       }
+      },
+      "required": [
+       "code",
+       "message"
+      ]
+     }
+    },
+    "required": [
+     "ok",
+     "error"
+    ],
+    "examples": [
+     {
+      "ok": false,
+      "error": {
+       "code": "not_found",
+       "message": "camera not found"
+      }
+     }
+    ]
+   },
+   "Result": {
+    "type": "object",
+    "description": "One vehicle in one picture.",
+    "properties": {
+     "plate": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Capital letters and digits only; `null` when not known."
+     },
+     "status": {
+      "type": "string",
+      "description": "In `/v1/detect`: `read` (use it), `uncertain` (`plate` is a guess), `unreadable`, `none` (no plate seen). In `/v1/live`: `confirmed` (several pictures agree, use it), `reading`, `none`.",
+      "enum": [
+       "read",
+       "uncertain",
+       "unreadable",
+       "none",
+       "confirmed",
+       "reading"
+      ]
+     },
+     "confidence": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "minimum": 0,
+      "maximum": 1
+     },
+     "state": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "State code, e.g. `KA`."
+     },
+     "state_name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "plate_box": {
+      "$ref": "#/components/schemas/Box"
+     },
+     "vehicle": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "`car`, `motorcycle`, `auto_rickshaw`, `tempo`, `truck`, `bus`, `bicycle`, ..."
+     },
+     "vehicle_confidence": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "minimum": 0,
+      "maximum": 1
+     },
+     "color": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "vehicle_box": {
+      "$ref": "#/components/schemas/Box"
+     },
+     "track_id": {
+      "type": "integer",
+      "description": "Only in `/v1/live`: the same number is the same vehicle in the next pictures."
+     }
+    },
+    "required": [
+     "plate",
+     "status",
+     "confidence",
+     "state",
+     "state_name",
+     "plate_box",
+     "vehicle",
+     "vehicle_confidence",
+     "color",
+     "vehicle_box"
+    ],
+    "examples": [
+     {
+      "plate": "KA05MN1234",
+      "status": "read",
+      "confidence": 0.97,
+      "state": "KA",
+      "state_name": "Karnataka",
+      "plate_box": [
+       812,
+       640,
+       1010,
+       702
+      ],
+      "vehicle": "car",
+      "vehicle_confidence": 0.93,
+      "color": "white",
+      "vehicle_box": [
+       601,
+       300,
+       1204,
+       760
+      ]
+     }
+    ]
+   },
+   "Box": {
+    "type": [
+     "array",
+     "null"
+    ],
+    "items": {
+     "type": "number"
+    },
+    "minItems": 4,
+    "maxItems": 4,
+    "description": "`[x1, y1, x2, y2]` (left, top, right, bottom) in pixels of the sent picture; `null` when there is none.",
+    "examples": [
+     [
+      812,
+      640,
+      1010,
+      702
+     ]
+    ]
+   },
+   "Size": {
+    "type": "object",
+    "properties": {
+     "width": {
+      "type": "integer"
+     },
+     "height": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "width",
+     "height"
+    ]
+   },
+   "Timing": {
+    "type": "object",
+    "description": "Milliseconds for each step.",
+    "additionalProperties": {
+     "type": "number"
+    },
+    "examples": [
+     {
+      "decode": 6.1,
+      "detect": 35.0,
+      "ocr": 8.2,
+      "total": 51.0
+     }
+    ]
+   },
+   "DetectRequest": {
+    "type": "object",
+    "description": "Give `image_base64` or `image_url`.",
+    "properties": {
+     "image_base64": {
+      "type": "string",
+      "description": "JPEG or PNG as base64; a `data:image/jpeg;base64,...` address is accepted too. Each side 16 to 8192 pixels, at most 40 million pixels in all.",
+      "contentEncoding": "base64"
+     },
+     "image_url": {
+      "type": "string",
+      "description": "Instead of `image_base64`: an address the server fetches the picture from, if the operator allows it.",
+      "format": "uri"
+     },
+     "camera_id": {
+      "type": "string",
+      "description": "Name for stored events.",
+      "default": "api"
+     },
+     "ocr": {
+      "type": "boolean",
+      "description": "`false`: find plates without reading them.",
+      "default": true
+     },
+     "plate_conf": {
+      "type": "number",
+      "description": "Threshold for finding plates (default: the server's setting).",
+      "minimum": 0,
+      "maximum": 1
+     },
+     "vehicle_conf": {
+      "type": "number",
+      "description": "Threshold for finding vehicles (default: the server's setting).",
+      "minimum": 0,
+      "maximum": 1
+     },
+     "roi": {
+      "type": "array",
+      "items": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1
+      },
+      "minItems": 4,
+      "maxItems": 4,
+      "description": "Look only at this part of the picture: `[x1, y1, x2, y2]`, values 0 to 1.",
+      "examples": [
+       [
+        0,
+        0.3,
+        1,
+        1
+       ]
+      ]
+     },
+     "detect_mode": {
+      "type": "string",
+      "description": "`vehicle_first`: find vehicles, then plates inside them. `full_frame`: for close-up pictures in which the vehicle is not fully visible. Default: the server's setting.",
+      "enum": [
+       "vehicle_first",
+       "full_frame"
+      ]
+     },
+     "annotate": {
+      "type": "boolean",
+      "description": "Store the picture and a copy with boxes; their addresses are in `image`.",
+      "default": false
+     },
+     "save": {
+      "type": "boolean",
+      "description": "Like `annotate`, and store one event for each vehicle.",
+      "default": false
+     },
+     "detail": {
+      "type": "boolean",
+      "description": "`false` leaves out the long `scene` object.",
+      "default": true
+     }
+    },
+    "anyOf": [
+     {
+      "required": [
+       "image_base64"
+      ]
+     },
+     {
+      "required": [
+       "image_url"
+      ]
+     }
+    ]
+   },
+   "DetectForm": {
+    "type": "object",
+    "properties": {
+     "image": {
+      "type": "string",
+      "description": "The picture file.",
+      "contentMediaType": "image/jpeg"
+     },
+     "camera_id": {
+      "type": "string",
+      "description": "Name for stored events.",
+      "default": "api"
+     },
+     "ocr": {
+      "type": "boolean",
+      "description": "`false`: find plates without reading them.",
+      "default": true
+     },
+     "plate_conf": {
+      "type": "number",
+      "description": "Threshold for finding plates (default: the server's setting).",
+      "minimum": 0,
+      "maximum": 1
+     },
+     "vehicle_conf": {
+      "type": "number",
+      "description": "Threshold for finding vehicles (default: the server's setting).",
+      "minimum": 0,
+      "maximum": 1
+     },
+     "roi": {
+      "type": "string",
+      "description": "Region as `x1,y1,x2,y2`, values 0 to 1.",
+      "examples": [
+       "0,0.3,1,1"
+      ]
+     },
+     "detect_mode": {
+      "type": "string",
+      "description": "`vehicle_first`: find vehicles, then plates inside them. `full_frame`: for close-up pictures in which the vehicle is not fully visible. Default: the server's setting.",
+      "enum": [
+       "vehicle_first",
+       "full_frame"
+      ]
+     },
+     "annotate": {
+      "type": "boolean",
+      "description": "Store the picture and a copy with boxes; their addresses are in `image`.",
+      "default": false
+     },
+     "save": {
+      "type": "boolean",
+      "description": "Like `annotate`, and store one event for each vehicle.",
+      "default": false
+     },
+     "detail": {
+      "type": "boolean",
+      "description": "`false` leaves out the long `scene` object.",
+      "default": true
+     }
+    },
+    "required": [
+     "image"
+    ]
+   },
+   "DetectAnswer": {
+    "type": "object",
+    "properties": {
+     "ok": {
+      "type": "boolean",
+      "const": true
+     },
+     "results": {
+      "type": "array",
+      "description": "One entry for each vehicle; empty when there is none.",
+      "items": {
+       "$ref": "#/components/schemas/Result"
+      }
+     },
+     "timing_ms": {
+      "$ref": "#/components/schemas/Timing"
+     },
+     "image": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "full_url": {
+          "type": "string"
+         },
+         "annotated_url": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "full_url",
+         "annotated_url"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Addresses of the stored pictures with `annotate` or `save`, else `null`."
+     },
+     "scene": {
+      "type": "object",
+      "description": "The long description of the same result; not with `\"detail\": false`.",
+      "additionalProperties": true
+     }
+    },
+    "required": [
+     "ok",
+     "results",
+     "timing_ms"
+    ]
+   },
+   "LiveRequest": {
+    "type": "object",
+    "properties": {
+     "image_base64": {
+      "type": "string",
+      "description": "JPEG or PNG as base64; a `data:image/jpeg;base64,...` address is accepted too. Each side 16 to 8192 pixels, at most 40 million pixels in all.",
+      "contentEncoding": "base64"
+     },
+     "camera_id": {
+      "type": "string",
+      "description": "Your name for the camera.",
+      "examples": [
+       "gate-1"
+      ]
+     },
+     "ts_ms": {
+      "type": "integer",
+      "description": "When the picture was taken, Unix time in milliseconds. Default: now.",
+      "examples": [
+       1798014601123
+      ]
+     },
+     "roi": {
+      "type": "array",
+      "items": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1
+      },
+      "minItems": 4,
+      "maxItems": 4,
+      "description": "Look only at this part of the picture: `[x1, y1, x2, y2]`, values 0 to 1.",
+      "examples": [
+       [
+        0,
+        0.3,
+        1,
+        1
+       ]
+      ]
+     },
+     "detect_mode": {
+      "type": "string",
+      "description": "`vehicle_first`: find vehicles, then plates inside them. `full_frame`: for close-up pictures in which the vehicle is not fully visible. Default: the server's setting.",
+      "enum": [
+       "vehicle_first",
+       "full_frame"
+      ]
+     },
+     "save": {
+      "type": "boolean",
+      "description": "Store finished vehicles as events with pictures.",
+      "default": true
+     }
+    },
+    "required": [
+     "camera_id",
+     "image_base64"
+    ]
+   },
+   "LiveForm": {
+    "type": "object",
+    "properties": {
+     "image": {
+      "type": "string",
+      "description": "The picture file.",
+      "contentMediaType": "image/jpeg"
+     },
+     "camera_id": {
+      "type": "string",
+      "description": "Your name for the camera.",
+      "examples": [
+       "gate-1"
+      ]
+     },
+     "ts_ms": {
+      "type": "integer",
+      "description": "When the picture was taken, Unix time in milliseconds. Default: now.",
+      "examples": [
+       1798014601123
+      ]
+     },
+     "roi": {
+      "type": "string",
+      "description": "Region as `x1,y1,x2,y2`, values 0 to 1.",
+      "examples": [
+       "0,0.3,1,1"
+      ]
+     },
+     "detect_mode": {
+      "type": "string",
+      "description": "`vehicle_first`: find vehicles, then plates inside them. `full_frame`: for close-up pictures in which the vehicle is not fully visible. Default: the server's setting.",
+      "enum": [
+       "vehicle_first",
+       "full_frame"
+      ]
+     },
+     "save": {
+      "type": "boolean",
+      "description": "Store finished vehicles as events with pictures.",
+      "default": true
+     }
+    },
+    "required": [
+     "camera_id",
+     "image"
+    ]
+   },
+   "LiveAnswer": {
+    "type": "object",
+    "properties": {
+     "ok": {
+      "type": "boolean",
+      "const": true
+     },
+     "camera_id": {
+      "type": "string",
+      "description": "With your company in front, e.g. `acme.gate-1`."
+     },
+     "frame": {
+      "type": "integer",
+      "description": "Number of this picture."
+     },
+     "analysed": {
+      "type": "boolean",
+      "description": "`false`: see `skipped`; not an error."
+     },
+     "skipped": {
+      "type": "string",
+      "description": "Only with `analysed: false`. `no_motion`: `results` repeats the last analysis. `out_of_order`: the picture is older than the one before.",
+      "enum": [
+       "no_motion",
+       "out_of_order"
+      ]
+     },
+     "warning": {
+      "type": "string",
+      "description": "Only when `ts_ms` cannot be right (not milliseconds, or in the future); the time of arrival is used instead."
+     },
+     "image": {
+      "$ref": "#/components/schemas/Size"
+     },
+     "results": {
+      "type": "array",
+      "description": "The vehicles in this picture: draw these.",
+      "items": {
+       "$ref": "#/components/schemas/Result"
+      }
+     },
+     "events": {
+      "type": "array",
+      "description": "Vehicles finished since the last answer, each once: store these.",
+      "items": {
+       "$ref": "#/components/schemas/Event"
+      }
+     },
+     "timing_ms": {
+      "$ref": "#/components/schemas/Timing"
+     }
+    },
+    "required": [
+     "ok",
+     "camera_id",
+     "frame",
+     "analysed",
+     "results",
+     "events"
+    ]
+   },
+   "LiveCamera": {
+    "type": "object",
+    "description": "A camera whose pictures you send.",
+    "properties": {
+     "camera_id": {
+      "type": "string"
+     },
+     "company": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "frames": {
+      "type": "integer"
+     },
+     "analysed": {
+      "type": "integer"
+     },
+     "events": {
+      "type": "integer"
+     },
+     "fps": {
+      "type": "number"
+     },
+     "width": {
+      "type": "integer"
+     },
+     "height": {
+      "type": "integer"
+     },
+     "first_ms": {
+      "type": "integer",
+      "description": "Unix time in milliseconds"
+     },
+     "last_ms": {
+      "type": "integer",
+      "description": "Unix time in milliseconds"
+     },
+     "avg_ms": {
+      "type": "number",
+      "description": "Average time for one picture."
+     },
+     "vehicles_now": {
+      "type": "integer"
+     },
+     "plate_width_px": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "Usual width of the plates in pixels; 100 is good."
+     },
+     "advice": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "One sentence when plates are too small to read well."
+     }
+    },
+    "required": [
+     "camera_id",
+     "company",
+     "frames",
+     "analysed",
+     "events",
+     "fps",
+     "width",
+     "height",
+     "first_ms",
+     "last_ms",
+     "avg_ms",
+     "vehicles_now",
+     "plate_width_px",
+     "advice"
+    ],
+    "examples": [
+     {
+      "camera_id": "acme.gate-1",
+      "company": "acme",
+      "frames": 5120,
+      "analysed": 2210,
+      "events": 34,
+      "fps": 4.9,
+      "width": 1920,
+      "height": 1080,
+      "first_ms": 1798014601123,
+      "last_ms": 1798015646123,
+      "avg_ms": 52.3,
+      "vehicles_now": 1,
+      "plate_width_px": 88,
+      "advice": "Plates are only about 88 pixels wide; zoom in until they are 100 or more."
+     }
+    ]
+   },
+   "WatchHit": {
+    "type": "object",
+    "properties": {
+     "entry_id": {
+      "type": "integer"
+     },
+     "list": {
+      "type": "string"
+     },
+     "plate": {
+      "type": "string"
+     },
+     "label": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "distance": {
+      "type": "number",
+      "description": "0 = exactly this plate."
+     }
+    },
+    "required": [
+     "entry_id",
+     "list",
+     "plate",
+     "label",
+     "distance"
+    ]
+   },
+   "Event": {
+    "type": "object",
+    "description": "One vehicle that has passed.",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Unique; use it as the key in your database."
+     },
+     "seq": {
+      "type": "integer",
+      "description": "Grows with every stored event; the number for `after` and `before`."
+     },
+     "camera_id": {
+      "type": "string"
+     },
+     "source": {
+      "type": "string",
+      "description": "`live`, `api` or `snapshot`."
+     },
+     "ts_ms": {
+      "type": "integer",
+      "description": "Unix time in milliseconds"
+     },
+     "ts": {
+      "type": "string",
+      "description": "The same time as text, UTC.",
+      "format": "date-time"
+     },
+     "plate_text": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "plate_raw": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "plate_conf": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "plate_valid": {
+      "type": "boolean",
+      "description": "The plate has a valid Indian format."
+     },
+     "plate_format": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "`standard`, `bharat`, `temporary`, `military`, `diplomatic`, ..."
+     },
+     "state_code": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "vehicle_type": {
+      "type": "string"
+     },
+     "vehicle_type_conf": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "vehicle_color": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "vehicle_color_conf": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "direction": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "`approaching`, `receding`, `left_to_right`, `right_to_left`, `stationary`, `unknown`."
+     },
+     "votes": {
+      "type": "integer"
+     },
+     "reads": {
+      "type": "integer"
+     },
+     "vehicle_bbox": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "number"
+      },
+      "minItems": 4,
+      "maxItems": 4,
+      "description": "`[x1, y1, x2, y2]` in pixels of the stored picture."
+     },
+     "plate_bbox": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "number"
+      },
+      "minItems": 4,
+      "maxItems": 4,
+      "description": "`[x1, y1, x2, y2]` in pixels of the stored picture."
+     },
+     "image_w": {
+      "type": "integer"
+     },
+     "image_h": {
+      "type": "integer"
+     },
+     "full_image": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "annotated_image": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "plate_image": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "vehicle_image": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "watchlist_hits": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/WatchHit"
+      }
+     },
+     "extra": {
+      "type": "object",
+      "description": "For diagnosis; may change.",
+      "additionalProperties": true
+     },
+     "full_image_url": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Address of the picture; behind the base URL when it begins with `/`."
+     },
+     "annotated_image_url": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Address of the picture; behind the base URL when it begins with `/`."
+     },
+     "plate_image_url": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Address of the picture; behind the base URL when it begins with `/`."
+     },
+     "vehicle_image_url": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Address of the picture; behind the base URL when it begins with `/`."
+     },
+     "plate_status": {
+      "type": "string",
+      "description": "`confirmed`: use it. `unconfirmed`: a plate was seen, the pictures did not agree. `none`: no plate. `single_image_read`: read from one picture (`/v1/detect` with `save`, snapshots).",
+      "enum": [
+       "confirmed",
+       "unconfirmed",
+       "none",
+       "single_image_read"
+      ]
+     }
+    },
+    "required": [
+     "id",
+     "seq",
+     "camera_id",
+     "source",
+     "ts_ms",
+     "ts",
+     "plate_text",
+     "plate_status",
+     "vehicle_type"
+    ],
+    "examples": [
+     {
+      "id": "evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c",
+      "seq": 1042,
+      "camera_id": "acme.gate-1",
+      "source": "live",
+      "ts_ms": 1798014601123,
+      "ts": "2026-12-23T08:30:01.123Z",
+      "plate_text": "KA05MN1234",
+      "plate_raw": "KA05MN1234",
+      "plate_conf": 0.94,
+      "plate_valid": true,
+      "plate_format": "standard",
+      "state_code": "KA",
+      "vehicle_type": "car",
+      "vehicle_type_conf": 0.91,
+      "vehicle_color": "white",
+      "vehicle_color_conf": 0.58,
+      "direction": "approaching",
+      "votes": 3,
+      "reads": 4,
+      "vehicle_bbox": [
+       412.0,
+       220.0,
+       1240.0,
+       890.0
+      ],
+      "plate_bbox": [
+       702.0,
+       690.0,
+       902.0,
+       742.0
+      ],
+      "image_w": 1920,
+      "image_h": 1080,
+      "full_image": "acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_full.jpg",
+      "annotated_image": "acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_annotated.jpg",
+      "plate_image": "acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_plate.jpg",
+      "vehicle_image": "acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_vehicle.jpg",
+      "watchlist_hits": [],
+      "extra": {
+       "plate_status": "confirmed",
+       "track_id": 7
+      },
+      "full_image_url": "/media/acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_full.jpg",
+      "annotated_image_url": "/media/acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_annotated.jpg",
+      "plate_image_url": "/media/acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_plate.jpg",
+      "vehicle_image_url": "/media/acme.gate-1/20261223/083001123_evt_3f2a9c0d4b5e4f6a8b7c9d0e1f2a3b4c_vehicle.jpg",
+      "plate_status": "confirmed"
+     }
+    ]
+   },
+   "Me": {
+    "type": "object",
+    "properties": {
+     "ok": {
+      "type": "boolean",
+      "const": true
+     },
+     "role": {
+      "type": "string",
+      "enum": [
+       "admin",
+       "company"
+      ]
+     },
+     "company": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "key": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "base_url": {
+      "type": "string"
+     },
+     "docs_url": {
+      "type": "string"
+     },
+     "limits": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "requests_per_minute": {
+          "type": "integer"
+         },
+         "images_per_day": {
+          "type": "integer"
+         },
+         "max_cameras": {
+          "type": "integer"
+         },
+         "expires_ms": {
+          "type": [
+           "integer",
+           "null"
+          ],
+          "description": "Unix time in milliseconds"
+         }
+        }
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "`0` = no limit."
+     },
+     "today": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "requests": {
+          "type": "integer"
+         },
+         "images": {
+          "type": "integer"
+         },
+         "plates": {
+          "type": "integer"
+         },
+         "errors": {
+          "type": "integer"
+         }
+        }
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "ok",
+     "role",
+     "company",
+     "key",
+     "base_url",
+     "docs_url",
+     "limits",
+     "today"
+    ]
+   },
+   "CameraSettings": {
+    "type": "object",
+    "description": "`null` in an optional member means: the server's setting.",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "url": {
+      "type": "string",
+      "description": "Stream address: `rtsp://` (over TCP), `http://` or `https://` (MJPEG or HLS); the server calls. Private networks only when the operator allows it.",
+      "examples": [
+       "rtsp://user:password@203.0.113.20:554/stream1"
+      ]
+     },
+     "enabled": {
+      "type": "boolean",
+      "default": true
+     },
+     "fps": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "Pictures analysed per second.",
+      "minimum": 0.2,
+      "maximum": 30
+     },
+     "width": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "height": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "rtsp_transport": {
+      "type": "string",
+      "default": "tcp"
+     },
+     "hwaccel": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "roi": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1
+      },
+      "minItems": 4,
+      "maxItems": 4,
+      "description": "Look only at this part of the picture: `[x1, y1, x2, y2]`, values 0 to 1.",
+      "examples": [
+       [
+        0,
+        0.3,
+        1,
+        1
+       ]
+      ]
+     },
+     "motion": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "additionalProperties": true
+     },
+     "require_vehicle": {
+      "type": [
+       "boolean",
+       "null"
+      ]
+     },
+     "min_motion": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "static_zones": {
+      "type": [
+       "boolean",
+       "null"
+      ]
+     },
+     "detect_mode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "vehicle_first",
+       "full_frame",
+       null
+      ]
+     },
+     "loop_file": {
+      "type": "boolean",
+      "default": false
+     },
+     "realtime": {
+      "type": "boolean",
+      "default": true
+     }
+    }
+   },
+   "NewCamera": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/CameraSettings"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "description": "1 to 64 letters, digits, `-`, `_`, `.`",
+        "pattern": "^[A-Za-z0-9._-]{1,64}$",
+        "examples": [
+         "gate-2"
+        ]
+       }
+      },
+      "required": [
+       "id",
+       "url"
+      ]
+     }
+    ]
+   },
+   "Camera": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/CameraSettings"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "description": "With your company in front."
+       },
+       "company": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "description": "Whose camera it is."
+       },
+       "url_masked": {
+        "type": "string"
+       },
+       "running": {
+        "type": "boolean"
+       },
+       "paused": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "enum": [
+         "daily_limit",
+         null
+        ],
+        "description": "`daily_limit`: today's pictures are used up; the camera goes on at midnight, server time."
+       },
+       "status": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/CameraStatus"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "description": "`null` when it is not running."
+       },
+       "stats": {
+        "type": [
+         "object",
+         "null"
+        ],
+        "description": "Counters; `null` when it is not running.",
+        "additionalProperties": true
+       },
+       "frame_url": {
+        "type": "string",
+        "description": "Last picture with boxes. Behind the base URL when it begins with `/`."
+       },
+       "mjpeg_url": {
+        "type": "string",
+        "description": "Running preview (MJPEG). Behind the base URL when it begins with `/`."
+       }
+      },
+      "required": [
+       "id",
+       "company",
+       "running",
+       "paused",
+       "status"
+      ]
+     }
+    ],
+    "description": "The password in `url` is replaced by `***`."
+   },
+   "CameraStatus": {
+    "type": "object",
+    "properties": {
+     "state": {
+      "type": "object",
+      "properties": {
+       "state": {
+        "type": "string",
+        "enum": [
+         "connecting",
+         "streaming",
+         "backoff",
+         "stopped",
+         "failed"
+        ]
+       },
+       "retry_in_ms": {
+        "type": "integer"
+       },
+       "error": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "state"
+      ]
+     },
+     "fps_in": {
+      "type": "number"
+     },
+     "frames_total": {
+      "type": "integer"
+     },
+     "frames_dropped": {
+      "type": "integer"
+     },
+     "reconnects": {
+      "type": "integer"
+     },
+     "last_frame_ms": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "Unix time in milliseconds"
+     },
+     "last_error": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "width": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "height": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "state"
+    ]
+   },
+   "WatchEntry": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "owner": {
+      "type": "string",
+      "description": "Your company; not present for the operator's entries."
+     },
+     "plate": {
+      "type": "string"
+     },
+     "list": {
+      "type": "string"
+     },
+     "label": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "notes": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "fuzzy": {
+      "type": "boolean"
+     },
+     "created_ms": {
+      "type": "integer",
+      "description": "Unix time in milliseconds"
+     },
+     "expires_ms": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "Unix time in milliseconds"
+     }
+    },
+    "required": [
+     "id",
+     "plate",
+     "list",
+     "label",
+     "notes",
+     "fuzzy",
+     "created_ms",
+     "expires_ms"
+    ],
+    "examples": [
+     {
+      "id": 7,
+      "owner": "acme",
+      "plate": "KA05MN1234",
+      "list": "blacklist",
+      "label": "Stolen vehicle",
+      "notes": null,
+      "fuzzy": true,
+      "created_ms": 1797900000000,
+      "expires_ms": null
+     }
+    ]
+   },
+   "NewWatchEntry": {
+    "type": "object",
+    "properties": {
+     "plate": {
+      "type": "string",
+      "description": "4 to 14 letters and digits; spaces are ignored."
+     },
+     "list": {
+      "type": "string",
+      "description": "Any name.",
+      "default": "blacklist"
+     },
+     "label": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "notes": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "fuzzy": {
+      "type": "boolean",
+      "description": "Also match plates that differ by an easily confused character.",
+      "default": true
+     },
+     "expires_at": {
+      "type": [
+       "integer",
+       "string",
+       "null"
+      ],
+      "description": "Unix time or RFC 3339; default: never."
+     }
+    },
+    "required": [
+     "plate"
+    ],
+    "examples": [
+     {
+      "plate": "KA05MN1234",
+      "label": "Stolen vehicle"
+     }
+    ]
+   },
+   "Hook": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Empty for webhooks from the server's configuration file."
+     },
+     "source": {
+      "type": "string",
+      "enum": [
+       "api",
+       "config"
+      ]
+     },
+     "company": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "url": {
+      "type": "string"
+     },
+     "events": {
+      "type": "array",
+      "description": "Kinds to send; empty = all.",
+      "items": {
+       "type": "string"
+      }
+     },
+     "cameras": {
+      "type": "array",
+      "description": "Cameras to send; empty = all of yours.",
+      "items": {
+       "type": "string"
+      }
+     },
+     "signed": {
+      "type": "boolean"
+     },
+     "delivered": {
+      "type": "integer"
+     },
+     "failed_attempts": {
+      "type": "integer"
+     },
+     "dead": {
+      "type": "integer",
+      "description": "Given up after the last attempt."
+     },
+     "consecutive_failures": {
+      "type": "integer"
+     },
+     "last_success_ms": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "Unix time in milliseconds"
+     },
+     "last_failure_ms": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "Unix time in milliseconds"
+     },
+     "last_error": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "max_attempts": {
+      "type": "integer",
+      "description": "Tries for each delivery."
+     },
+     "timeout_ms": {
+      "type": "integer",
+      "description": "Longest time to wait for your answer."
+     }
+    },
+    "required": [
+     "id",
+     "source",
+     "company",
+     "url",
+     "events",
+     "cameras",
+     "signed",
+     "delivered",
+     "failed_attempts",
+     "dead",
+     "consecutive_failures",
+     "last_success_ms",
+     "last_failure_ms",
+     "last_error",
+     "max_attempts",
+     "timeout_ms"
+    ],
+    "examples": [
+     {
+      "id": "wh_7c1e",
+      "source": "api",
+      "company": "acme",
+      "url": "https://vms.example.com/hooks/anpr",
+      "events": [
+       "plate",
+       "alert"
+      ],
+      "cameras": [],
+      "signed": true,
+      "delivered": 152,
+      "failed_attempts": 1,
+      "dead": 0,
+      "consecutive_failures": 0,
+      "last_success_ms": 1798014601900,
+      "last_failure_ms": null,
+      "last_error": null,
+      "max_attempts": 10,
+      "timeout_ms": 5000
+     }
+    ]
+   },
+   "NewHook": {
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string",
+      "description": "`http://` or `https://`. Private networks only when the operator allows it.",
+      "format": "uri"
+     },
+     "secret": {
+      "type": "string",
+      "description": "For the signature; made by the server when left out."
+     },
+     "events": {
+      "type": "array",
+      "description": "Empty = all.",
+      "items": {
+       "type": "string",
+       "enum": [
+        "plate",
+        "alert",
+        "*"
+       ]
+      }
+     },
+     "cameras": {
+      "type": "array",
+      "description": "Empty = all of yours.",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "url"
+    ],
+    "examples": [
+     {
+      "url": "https://vms.example.com/hooks/anpr",
+      "events": [
+       "plate",
+       "alert"
+      ]
+     }
+    ]
+   },
+   "TestMessage": {
+    "type": "object",
+    "properties": {
+     "test": {
+      "type": "boolean",
+      "const": true
+     },
+     "message": {
+      "type": "string"
+     },
+     "ts_ms": {
+      "type": "integer",
+      "description": "Unix time in milliseconds"
+     }
+    },
+    "required": [
+     "test"
+    ]
+   }
+  }
+ }
+}

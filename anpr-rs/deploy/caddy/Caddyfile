@@ -1,0 +1,97 @@
+# Caddyfile - HTTPS reverse proxy for the ANPR service (Caddy v2.7 or newer).
+#
+# Caddy obtains and renews a Let's Encrypt certificate for the domain
+# automatically. Requirements: DNS A/AAAA record for the domain -> this host,
+# ports 80 and 443 reachable from the internet (ACME HTTP-01 / TLS-ALPN-01).
+#
+# Environment (defaults after the colon):
+#   ANPR_DOMAIN    public host name           {anpr.example.com}
+#   ANPR_UPSTREAM  anpr service host:port     {127.0.0.1:8090}  (docker-compose: anpr:8090)
+#
+# Bare metal:  ANPR_DOMAIN=anpr.example.com caddy run --config /etc/caddy/Caddyfile
+#              (or edit the defaults below and use the distribution's caddy.service)
+# Validate:    caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+# Also set [server] public_base_url = "https://<domain>" in anpr.toml so event,
+# SSE and webhook image URLs are absolute.
+#
+# LAN-only deployments without public DNS: add `tls internal` inside the site
+# block (Caddy's own CA; install its root certificate on the clients) or use a
+# DNS-01 challenge - see docs/DEPLOYMENT.md.
+#
+# API keys must never be written to logs. Browsers send them as ?api_key=...
+# (SSE, MJPEG, evidence images) and API clients as the X-API-Key header. Two
+# loggers see requests: the site's access log (`log` in the site block below)
+# and Caddy's default logger, which also receives the "http.log.error" entry
+# written for every failed request (for example a 502 while anpr restarts) with
+# the full URI and request headers. Both use the same filter. (Caddy itself
+# already redacts the Authorization, Cookie and Set-Cookie headers.)
+
+# Global options (must stay the first block in the file).
+{
+	log {
+		format filter {
+			fields {
+				request>headers>X-Api-Key delete
+				request>uri query {
+					replace api_key REDACTED
+				}
+			}
+		}
+	}
+	# email ops@your-company.com          # ACME account contact (optional)
+	# servers {
+	#	trusted_proxies static private_ranges   # only if a load balancer sits in front
+	# }
+}
+
+{$ANPR_DOMAIN:anpr.example.com} {
+	# Reject oversized uploads before they reach the service. Keep in sync with
+	# [server] max_body_mb (base64 JSON is ~33 % larger than the image).
+	request_body {
+		max_size 25MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+		-Server
+	}
+
+	# Prometheus metrics only from private networks (VPN / monitoring LAN).
+	# Defence in depth: anpr itself still requires an API key on /metrics
+	# unless [auth] metrics_public = true.
+	@metrics_external {
+		path /metrics
+		not remote_ip private_ranges
+	}
+	respond @metrics_external 403
+
+	reverse_proxy {$ANPR_UPSTREAM:127.0.0.1:8090} {
+		# Stream responses immediately: SSE (/v1/events/stream) and MJPEG
+		# (/v1/cameras/{id}/mjpeg) must not be buffered. (Caddy already flushes
+		# text/event-stream and responses of unknown length immediately; -1 makes
+		# it explicit. Side effect: a request whose client disconnects is not
+		# cancelled upstream, e.g. a /v1/detect call still runs to completion.)
+		flush_interval -1
+		transport http {
+			dial_timeout 5s
+		}
+	}
+
+	# Access log (JSON to stderr -> journald / docker logs), with the same key
+	# filter as the default logger above.
+	log {
+		format filter {
+			fields {
+				request>headers>X-Api-Key delete
+				request>uri query {
+					replace api_key REDACTED
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,16 @@
+[package]
+name = "anpr-plate"
+description = "Indian number-plate rules: normalise, validate, format-correct, vote, fuzzy match"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+regex.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+# Parity corpus (tests/vectors.json) is read by tests/parity.rs.
+serde_json.workspace = true

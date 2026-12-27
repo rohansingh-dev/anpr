@@ -1,0 +1,57 @@
+# Default: single T4 / Intel i5 box, 8-32 cams @ 1080p RTSP
+pipeline:
+  detect_fps: 6            # sample each cam at 6 fps for detection (not 25). Biggest saving.
+  detect_size: 640         # YOLO input long side. 640 for server, 480 for edge.
+  batch_size: 16           # frames per detector batch across cams
+  min_plate_w: 55          # px at detect_size; smaller = unreliable, skip OCR
+  min_plate_h: 16
+  det_conf: 0.35
+  det_iou: 0.45
+  roi: null                # [[x1,y1,x2,y2]] normalized per-cam override in streams.yaml
+
+track:
+  iou_match: 0.3
+  max_missed: 12           # ~2s at 6fps before track closes
+  min_hits: 2
+
+ocr:
+  weights: "models/anpr_ocr_ft.onnx"   # fine-tuned Awiros/anpr-ocr export (PP-OCRv5 37.3M, 3x48x320)
+  batch_size: 8
+  crops_per_track: 3       # OCR only top-K crops per vehicle, not every frame
+  min_sharpness: 60.0      # Laplacian variance gate; blurry crops never reach OCR
+  min_crop_w: 90           # px on full-res crop before resize to 320x48
+  charset: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  max_len: 12
+
+vote:
+  window: 3                # majority over last K OCR reads per track
+  min_agree: 2
+  use_regex: true
+
+vehicle:
+  min_w: 80                # px at detect scale; smaller = too far for evidence
+  min_h: 40
+
+evidence:                  # vehicle + plate photos for re-verification
+  dir: "evidence"
+  jpeg_quality: 80
+  retention_days: 7
+  max_gb: 10.0
+  mode: "all"              # all | noplate (edge: noplate to save disk)
+  save_plate_crop: true
+
+sampler:
+  capture_fps: 15          # watch rate: cheap score on 320px gray (~0.3ms)
+  select_fps: 6            # detector rate on busy road
+  idle_fps: 2              # detector rate on empty road (night saving)
+  busy_bonus: 2
+  busy_boxes: 3
+  min_gap_ms: 90.0
+  highway: false           # set true for highway cams (20fps watch, motion-weighted)
+
+runtime:
+  workers_detect: 1        # single batched inference worker beats one-worker-per-cam
+  workers_ocr: 1
+  queue_per_cam: 4         # backpressure: drop oldest, never accumulate latency
+  reconnect_s: 3
+  emit_json: true

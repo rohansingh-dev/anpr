@@ -1,0 +1,24 @@
+# Build image for `cross` (https://github.com/cross-rs/cross) targeting
+# aarch64-unknown-linux-gnu (Raspberry Pi 4/5, 64-bit OS).
+#
+# Why a custom image: the ONNX Runtime binaries that `ort` downloads at build
+# time are built with a recent toolchain, and the stock cross images (older
+# Ubuntu releases) are expected to be too old to link them. Debian 13 (trixie)
+# ships glibc 2.41 / GCC 14. (Path C of README.md section 4 is untested.)
+#
+#   docker build -t anpr-cross-aarch64:trixie -f deploy/raspberry-pi/Dockerfile.cross deploy/raspberry-pi
+#   CROSS_CONFIG=deploy/raspberry-pi/Cross.toml cross build --release -p anpr-server --target aarch64-unknown-linux-gnu
+FROM debian:trixie
+
+ARG DEBIAN_FRONTEND=noninteractive
+# build-essential/pkg-config/libssl-dev: host-side build scripts (ort downloads
+# ONNX Runtime over TLS); crossbuild-essential-arm64: aarch64 gcc/g++/libc/libstdc++.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+        ca-certificates build-essential pkg-config libssl-dev crossbuild-essential-arm64 \
+ && rm -rf /var/lib/apt/lists/*
+
+ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+    CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
+    CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++ \
+    AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
