@@ -376,7 +376,7 @@ def train(a):
         t0, seen, bad = time.time(), 0.0, 0
         start, done = done, 0
         for i, (x, t) in tr.round(epoch, start, steps):
-            if i > start and i % 500 == 0:
+            if i > start and i % 100 == 0:
                 save(epoch - 1, i)
             g = epoch * steps + i
             f = min(1.0, (g + 1) / warm) * (0.05 + 0.95 * 0.5 * (1 + math.cos(math.pi * g / total)))
