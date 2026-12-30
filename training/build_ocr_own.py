@@ -19,6 +19,7 @@ import cv2
 
 ROOT = Path(__file__).resolve().parent.parent
 OLD, OUT, EV = ROOT / "datasets/ocr_real", ROOT / "datasets/ocr_own", ROOT / "data/evidence"
+KEEP = ROOT / "datasets/ocr_checked/pictures"  # own copies: the server deletes old pictures (max_evidence_gb)
 
 
 def near(a, b):
@@ -28,6 +29,7 @@ def near(a, b):
 def main():
     hard = json.load(open(sys.argv[1], encoding="utf-8"))
     OUT.mkdir(exist_ok=True)
+    KEEP.mkdir(exist_ok=True)
     for f in ("pictures.bin", "characters.bin", "characters.jsonl"):
         shutil.copyfile(OLD / f, OUT / f)
     rows = [json.loads(x) for x in open(OLD / "labels.jsonl", encoding="utf-8")]
@@ -50,8 +52,10 @@ def main():
         n[src, split] = n.get((src, split), 0) + 1
 
     def plate(file, text, src, split):
-        p = EV / file
-        im = cv2.imread(str(p))
+        p = KEEP / Path(file).name
+        if not p.exists() and (EV / file).exists():
+            shutil.copyfile(EV / file, p)
+        im = cv2.imread(str(p)) if p.exists() else None
         if im is not None:  # the saved picture is the plate + 15 % left and right, 25 % above and below
             h, w = im.shape[:2]
             add(p.read_bytes(), (w * .15 / 1.3, h * .25 / 1.5, w * 1.15 / 1.3, h * 1.25 / 1.5), text, src, split)
