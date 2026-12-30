@@ -2,6 +2,11 @@
 
 ## Next version (in work)
 
+**Plates that come into full view late.** A plate that was hidden or cut off at first used up its 8 readings and was not read
+again when it was in full view (`AK3215` instead of `DL9CAK3215`). After the 8 quick readings it is now read every 0.45 s until
+two readings agree. And a vehicle saved with an uncertain plate becomes confirmed when the same plate is read for certain within
+`dedupe_window_ms`: the event keeps its id and its vehicle number (before, the certain reading was dropped as a repeat).
+
 **One new vehicle type: `other`.** It appears in `vehicle_type` once the vehicle model that knows it is installed: tractors,
 construction machines (JCB, bulldozer, road roller, forklift), carts, cycle rickshaws, quads, trams and trains. The seven
 existing names are unchanged. Software that reads `vehicle_type` should accept the new word.

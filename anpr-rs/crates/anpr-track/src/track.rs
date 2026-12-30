@@ -440,6 +440,7 @@ impl Track {
             is_photo: photo.is_some(),
             whole_vehicle: evidence.is_some_and(|e| e.whole),
             read_plate_bbox: read.filter(|_| photo.is_some()).and_then(|r| r.plate_bbox),
+            same_as: None,
         }
     }
 }

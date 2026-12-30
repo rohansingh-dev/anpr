@@ -330,7 +330,11 @@ fn simulated_traffic_reports_each_plate_at_most_once() {
             check_event(ev);
             assert!(ids.insert(ev.track_id), "seed {seed}: track {} emitted twice", ev.track_id);
             if let Some(p) = &ev.plate {
-                *texts.entry(p.text.clone()).or_default() += 1;
+                // an event that takes the place of an earlier, uncertain one is no second report
+                match ev.same_as {
+                    Some(of) => assert!(events.iter().any(|e| e.track_id == of && e.plate.as_ref().is_some_and(|q| q.text == p.text)), "seed {seed}"),
+                    None => *texts.entry(p.text.clone()).or_default() += 1,
+                }
             }
         }
         for (text, n) in &texts {

@@ -9,7 +9,7 @@ use crate::{
     motion::{Clock, Gate, Kinematics, match_cost},
     track::{Evidence, FrameObs, Link, ReadRec, Track, unit},
     types::{
-        EmitReason, FrameAssoc, NO_TRACK, PlateDet, PlateRead, SkipReason, TrackSplit, TrackView, TrackerConfig, TrackerStats,
+        EmitReason, FrameAssoc, MAX_OCR_BUDGET, NO_TRACK, PlateDet, PlateRead, SkipReason, TrackSplit, TrackView, TrackerConfig, TrackerStats,
         VehicleDet, VehicleEvent,
     },
 };
@@ -63,6 +63,11 @@ const REREAD_MIN_RATIO: f32 = 0.6;
 const NEUTRAL_QUALITY: f32 = 0.5;
 /// Evidence score factor for reads the caller did not accept.
 const UNACCEPTED_EVIDENCE_FACTOR: f32 = 0.5;
+
+/// Once the OCR budget is spent, a plate that is not certain yet is read again every
+/// `LATE_READ_FACTOR x reread_interval_ms`: a plate that was hidden or cut off at first may
+/// come into full view later. At most `MAX_OCR_BUDGET` reads per track.
+const LATE_READ_FACTOR: i64 = 3;
 /// Identity check: an accepted read at least this far (OCR distance) from the track's
 /// established plate shows the track has jumped to another vehicle.
 const SPLIT_MIN_DISTANCE: f32 = 3.0;
@@ -133,6 +138,8 @@ struct Recent {
     text: Option<String>,
     /// The emitted plate was format-valid.
     plate_valid: bool,
+    /// Accepted reads agreed on the emitted plate (see [`sure`]).
+    sure: bool,
     /// The emitted vehicle class (`None` when unknown).
     class: Option<String>,
     last_vehicle: Option<BBox>,
@@ -343,7 +350,8 @@ impl Tracker {
     /// better than the best quality OCR'd on the track so far (by more than 5 %), or it is
     /// the first. While the track has fewer than two accepted reads of its own agreeing
     /// with its vote, a crop of comparable quality is also planned once every
-    /// `reread_interval_ms`, to obtain the confirming read. With identity checking on
+    /// `reread_interval_ms`, to obtain the confirming read; with the budget spent, a third as
+    /// often. With identity checking on
     /// ([`TrackerConfig::verify_interval_ms`]), the most overdue identity check of a
     /// track with an established plate is added.
     #[must_use]
@@ -985,8 +993,11 @@ impl Tracker {
 
     /// A regular (budgeted) read of a crop of `quality` is worthwhile now.
     fn wants_read(&self, t: &Track, quality: f32, now: i64) -> bool {
-        if t.split_off || only_verify(t, self.cfg.max_ocr_per_track) {
+        if t.split_off || t.done || t.confident {
             return false;
+        }
+        if t.ocr_attempts >= self.cfg.max_ocr_per_track {
+            return self.wants_late_read(t, quality, now);
         }
         let Some(best) = t.best_ocr_quality else { return true };
         if quality > best * (1.0 + QUALITY_MARGIN) {
@@ -996,6 +1007,17 @@ impl Tracker {
         interval > 0
             && t.own_support < 2
             && quality >= best * REREAD_MIN_RATIO
+            && t.last_ocr_mono.is_none_or(|last| now.saturating_sub(last) >= interval)
+    }
+
+    /// See [`LATE_READ_FACTOR`].
+    fn wants_late_read(&self, t: &Track, quality: f32, now: i64) -> bool {
+        let interval = self.cfg.reread_interval_ms.saturating_mul(LATE_READ_FACTOR);
+        interval > 0
+            && self.cfg.max_ocr_per_track > 0
+            && t.ocr_attempts < MAX_OCR_BUDGET
+            && t.own_support < 2
+            && t.best_ocr_quality.is_none_or(|best| quality >= best * REREAD_MIN_RATIO)
             && t.last_ocr_mono.is_none_or(|last| now.saturating_sub(last) >= interval)
     }
 
@@ -1129,6 +1151,7 @@ impl Tracker {
         let new = open && self.qualifies(t, EmitReason::TrackEnded) && self.find_duplicate(t, t.last_mono).is_none();
         new.then(|| {
             let mut event = t.event(EmitReason::TrackEnded);
+            event.same_as = self.unsure_entry(t, t.last_mono);
             if self.has_plate_of_another(t) {
                 event.plate = None;
                 event.plate_bbox = None;
@@ -1204,6 +1227,7 @@ impl Tracker {
             return None;
         }
         let borrowed = self.has_plate_of_another(t);
+        let same_as = self.unsure_entry(t, now).filter(|_| !borrowed);
         if borrowed && !matches!(reason, EmitReason::TrackEnded | EmitReason::Flush) {
             return None;
         }
@@ -1214,10 +1238,12 @@ impl Tracker {
             event.plate_bbox = None;
             event.read_plate_bbox = None;
         }
+        event.same_as = same_as;
         let record = Recent {
             owner: t.id,
             text: vote.map(|v| v.text.clone()),
             plate_valid: vote.is_some_and(|v| v.valid),
+            sure: vote.is_some() && sure(t),
             class: t.classes.top().map(|(label, _)| label.to_owned()),
             last_vehicle: t.last_vehicle_box(),
             motion: t.vehicle,
@@ -1225,6 +1251,12 @@ impl Tracker {
             last_mono: t.last_mono,
         };
         self.push_recent(record, now);
+        if let Some(owner) = same_as {
+            for r in self.recent.iter_mut().filter(|r| r.owner == owner) {
+                r.sure = true;
+            }
+            self.skip(i, reason, SkipReason::Repeat(owner));
+        }
         let t = self.tracks.get_mut(i)?;
         t.done = true;
         t.dedupe_owner = Some(t.id);
@@ -1248,6 +1280,9 @@ impl Tracker {
             return None;
         }
         let vote = t.vote.as_ref().filter(|v| !v.text.is_empty());
+        if self.unsure_entry(t, now).is_some() {
+            return None;
+        }
         if let Some(v) = vote {
             for r in &self.recent {
                 if r.owner == t.id || r.text.as_deref() != Some(v.text.as_str()) || self.two_vehicles(t, r) {
@@ -1280,6 +1315,24 @@ impl Tracker {
             (Some(_), None) => false,
         };
         continued.then_some(link.owner)
+    }
+
+    /// The owner of a recent event with the plate of `t` that was not certain then, while `t`
+    /// is certain of it now: the event of `t` takes its place ([`VehicleEvent::same_as`]).
+    fn unsure_entry(&self, t: &Track, now: i64) -> Option<u64> {
+        let v = t.vote.as_ref().filter(|v| v.valid && sure(t))?;
+        let window = self.cfg.dedupe_window_ms;
+        let mut found = None;
+        for r in &self.recent {
+            if r.owner == t.id || r.text.as_deref() != Some(v.text.as_str()) || self.two_vehicles(t, r) || now.saturating_sub(self.record_state(r).2) > window {
+                continue;
+            }
+            if r.sure {
+                return None;
+            }
+            found = Some(r.owner);
+        }
+        found.filter(|_| window > 0)
     }
 
     /// `t` and the emitted vehicle `r` are surely two vehicles, whatever their plates say: a
@@ -1441,8 +1494,8 @@ fn plate_quality(q: f32) -> Option<f32> {
     q.is_finite().then(|| q.clamp(0.0, 1.0))
 }
 
-/// Regular (budgeted) OCR is over for `t`: emitted or suppressed, confident, or out of
-/// budget. Only identity checks may read its plate.
+/// The quick, budgeted OCR is over for `t`: emitted or suppressed, confident, or out of
+/// budget. Only identity checks and late reads ([`LATE_READ_FACTOR`]) may read its plate.
 fn only_verify(t: &Track, budget: u32) -> bool {
     t.done || t.confident || t.ocr_attempts >= budget
 }
@@ -1486,6 +1539,11 @@ fn class_conflict(t: &Track, det: &VehicleDet) -> (f32, f32) {
         }
         _ => (0.0, 0.0),
     }
+}
+
+/// Two accepted reads of its own agree on the plate of `t`, or one very certain read.
+fn sure(t: &Track) -> bool {
+    t.confident || t.own_support >= 2
 }
 
 /// The track's plate is established: accepted and emitted, confident or read twice.

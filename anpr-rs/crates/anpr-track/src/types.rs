@@ -76,7 +76,9 @@ pub struct TrackerConfig {
     /// Frames a track must be seen in before it may emit (`2`). A track that ends with a
     /// confident plate vote emits even with fewer hits.
     pub min_hits: u32,
-    /// OCR attempts per track, including attempts that produced no text (`4`).
+    /// Quick OCR attempts per track, including attempts that produced no text (`4`). After
+    /// that a plate without two agreeing accepted reads is read only every three times
+    /// `reread_interval_ms`, at most 64 times in all; never with `reread_interval_ms` 0.
     pub max_ocr_per_track: u32,
     /// Plates below this quality are never planned for OCR (`0.15`).
     pub min_plate_quality: f32,
@@ -197,7 +199,7 @@ impl Default for TrackerConfig {
 /// Longest duration setting honoured (one week); longer values are clamped.
 const MAX_DURATION_MS: i64 = 7 * 24 * 3600 * 1000;
 /// Largest OCR budget per track honoured.
-const MAX_OCR_BUDGET: u32 = 64;
+pub(crate) const MAX_OCR_BUDGET: u32 = 64;
 
 impl TrackerConfig {
     /// A copy with every value forced into its valid range: fractions and scores into
@@ -430,6 +432,10 @@ pub struct VehicleEvent {
     /// that is not the evidence frame.
     #[serde(default)]
     pub read_plate_bbox: Option<BBox>,
+    /// Track of an earlier event with the same, then uncertain plate: this event takes its
+    /// place.
+    #[serde(default)]
+    pub same_as: Option<u64>,
 }
 
 /// Why a track ended without an event of its own (see [`Tracker::take_skipped`](crate::Tracker::take_skipped)).

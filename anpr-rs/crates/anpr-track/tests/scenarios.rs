@@ -712,6 +712,69 @@ fn ocr_waits_for_a_better_crop_or_a_confirmation_interval() {
     assert_eq!(planned, 1);
 }
 
+/// A plate that is cut off at first is still read when it comes into full view after the
+/// quick reads are spent.
+#[test]
+fn a_plate_that_comes_into_full_view_late_is_confirmed() {
+    let run = |shown_from: i64| {
+        let mut tracker = Tracker::new(TrackerConfig { reread_interval_ms: 150, max_ocr_per_track: 8, ..TrackerConfig::default() });
+        let (mut events, mut reads_done) = (Vec::new(), 0);
+        for i in 0..60 {
+            let ts = i * FPS6;
+            let v = car_box(300.0, 300.0);
+            let plates = [PlateDet { bbox: plate_in(&v), conf: 0.8, quality: 0.6, vehicle: Some(0) }];
+            let assoc = tracker.update(ts, W, H, &[vehicle(v, "car")], &plates);
+            let read = if i >= shown_from { PlateRead { text: "DL9CAK3215".into(), conf: 0.9, valid: true } } else { PlateRead { text: "AK3215".into(), conf: 0.45, valid: false } };
+            let reads: Vec<_> = tracker.plan_ocr(&assoc, &plates).into_iter().map(|k| (k, read.clone())).collect();
+            reads_done += reads.len();
+            tracker.add_reads(ts, &assoc, &reads);
+            events.extend(tracker.take_events(ts));
+        }
+        events.extend(tracker.flush(60 * FPS6));
+        assert_eq!(events.len(), 1);
+        (events[0].plate.clone().unwrap().text, reads_done)
+    };
+    let (text, reads) = run(20);
+    assert_eq!(text, "DL9CAK3215");
+    assert!(reads <= 14, "stops once two reads agree: {reads}");
+    let (text, reads) = run(1_000);
+    assert_eq!(text, "AK3215");
+    assert!((9..=8 + 60 / 3).contains(&reads), "at a third of the pace: {reads}");
+}
+
+/// The vehicle was reported with an uncertain plate; seen again, the plate is certain.
+#[test]
+fn a_certain_plate_takes_the_place_of_an_uncertain_one() {
+    let run = |valid: [bool; 2]| {
+        let mut tracker = Tracker::new(TrackerConfig { reread_interval_ms: 150, max_ocr_per_track: 8, ..TrackerConfig::default() });
+        let (mut events, mut ts) = (Vec::new(), 0);
+        for ok in valid {
+            for _ in 0..8 {
+                let v = car_box(300.0, 300.0);
+                let plates = [PlateDet { bbox: plate_in(&v), conf: 0.8, quality: 0.6, vehicle: Some(0) }];
+                let assoc = tracker.update(ts, W, H, &[vehicle(v, "car")], &plates);
+                let reads: Vec<_> =
+                    tracker.plan_ocr(&assoc, &plates).into_iter().map(|k| (k, PlateRead { text: "DL9CAK3215".into(), conf: 0.8, valid: ok })).collect();
+                tracker.add_reads(ts, &assoc, &reads);
+                events.extend(tracker.take_events(ts));
+                ts += FPS6;
+            }
+            for _ in 0..20 {
+                tracker.update(ts, W, H, &[], &[]);
+                events.extend(tracker.take_events(ts));
+                ts += FPS6;
+            }
+        }
+        events.iter().map(|e| (e.track_id, e.same_as)).collect::<Vec<_>>()
+    };
+    let twice = run([false, true]);
+    assert_eq!(twice.len(), 2, "{twice:?}");
+    assert_eq!((twice[0].1, twice[1].1), (None, Some(twice[0].0)));
+    assert_eq!(run([false, false]).len(), 1, "still uncertain: a repeat");
+    assert_eq!(run([true, true]).len(), 1, "already certain: a repeat");
+    assert_eq!(run([true, false]).len(), 1);
+}
+
 #[test]
 fn a_vehicle_driving_away_gets_its_confirming_read_from_a_softer_picture() {
     let plan_at = |qualities: &[f32]| {

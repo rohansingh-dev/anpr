@@ -104,8 +104,8 @@ downscale_width = 160
 iou_match = 0.25
 max_missed_ms = 1500
 min_hits = 2
-max_ocr_per_track = 8         # a plate is read at most this often ...
-reread_interval_ms = 150      # ... and again after this time, until two reads agree
+max_ocr_per_track = 8         # a plate is read this often in quick order ...
+reread_interval_ms = 150      # ... this far apart, then every 3 times this, until two reads agree
 verify_interval_ms = 500      # a known plate is read again now and then: another plate = another vehicle, own entry (0 = off)
 dedupe_window_ms = 30000
 emit_without_plate = true

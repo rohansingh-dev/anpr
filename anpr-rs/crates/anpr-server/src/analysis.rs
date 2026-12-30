@@ -131,6 +131,12 @@ struct OpenEvent {
     whole: bool,
 }
 
+struct Unsure {
+    id: String,
+    first_seen_ms: i64,
+    last_seen_ms: i64,
+}
+
 /// The pictures kept of one vehicle.
 struct Shots {
     read: Option<Picture>,
@@ -249,6 +255,8 @@ pub struct CameraAnalysis {
     photos: HashMap<u64, Picture>,
     /// Vehicles saved at first sight and not finished yet, by track.
     open: HashMap<u64, OpenEvent>,
+    /// Finished events whose plate was not certain, by track: a later, certain sighting takes their place.
+    unsure: HashMap<u64, Unsure>,
     last: Option<Picture>,
     stats: Arc<Mutex<WorkerStats>>,
     preview: LastPicture,
@@ -337,6 +345,7 @@ impl CameraAnalysis {
             evidence: HashMap::new(),
             photos: HashMap::new(),
             open: HashMap::new(),
+            unsure: HashMap::new(),
             last: None,
             stats,
             preview,
@@ -409,7 +418,8 @@ impl CameraAnalysis {
         let mut ids: Vec<u64> = self.evidence.keys().copied().collect();
         ids.sort_unstable();
         for tid in ids {
-            let Some(ev) = self.tracker.glimpse(tid) else { continue };
+            // One that takes the place of a saved vehicle does so when it is finished.
+            let Some(ev) = self.tracker.glimpse(tid).filter(|ev| ev.same_as.is_none()) else { continue };
             let plate = ev.plate.as_ref().map(|p| p.text.clone()).filter(|t| !t.is_empty());
             let same = |o: &OpenEvent| (o.plate == plate || plate.is_none()) && (o.whole || !ev.whole_vehicle);
             if self.open.get(&tid).is_some_and(|o| same(o) || ev.last_seen_ms - o.at_ms < 1_000) {
@@ -712,8 +722,9 @@ impl CameraAnalysis {
         };
         let info = plate.map(|p| anpr_plate::parse(&p.text));
         let known = if in_view { self.open.get(&ev.track_id).map(|o| o.id.clone()) } else { self.open.remove(&ev.track_id).map(|o| o.id) };
+        let before = ev.same_as.filter(|_| known.is_none() && !in_view).and_then(|of| Some((of, self.unsure.remove(&of)?)));
         let mut rec = EventRecord {
-            id: known.unwrap_or_else(new_event_id),
+            id: known.or_else(|| before.as_ref().map(|(_, b)| b.id.clone())).unwrap_or_else(new_event_id),
             camera_id: cam.clone(),
             source: "live".into(),
             ts_ms: ev.best_ts_ms,
@@ -754,6 +765,15 @@ impl CameraAnalysis {
         if in_view {
             rec.extra["in_view"] = json!(true);
             rec.extra["emit_reason"] = Value::Null;
+        }
+        if let Some((of, b)) = &before {
+            rec.extra["track_id"] = json!(of);
+            rec.extra["first_seen_ms"] = json!(b.first_seen_ms);
+        }
+        if self.save && !in_view && plate.is_some() && !confirmed {
+            let window = self.state.cfg.stream.tracker.dedupe_window_ms;
+            self.unsure.retain(|_, u| ev.last_seen_ms - u.last_seen_ms <= window * 4);
+            self.unsure.insert(ev.track_id, Unsure { id: rec.id.clone(), first_seen_ms: ev.first_seen_ms, last_seen_ms: ev.last_seen_ms });
         }
 
         let plate_shot = read_pic.zip(ev.read_plate_bbox.as_ref().map(cb));
@@ -799,7 +819,8 @@ impl CameraAnalysis {
             save_pictures(&state, &mut rec, pic, img, plate_shot, plate.map(|p| p.text.as_str()), confirmed);
         }
         let stored = if self.save {
-            match state.store.insert_event_for(&self.owner, &mut rec) {
+            let stored = if before.is_some() { state.store.replace_event_for(&self.owner, &mut rec) } else { state.store.insert_event_for(&self.owner, &mut rec) };
+            match stored {
                 Ok(()) => true,
                 Err(e) => {
                     state.store.discard_pictures(&rec);
