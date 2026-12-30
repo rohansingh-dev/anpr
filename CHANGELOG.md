@@ -2,6 +2,10 @@
 
 ## Next version (in work)
 
+**Plate reader trained on its own unsure plates (30 Dec, evening).** Plates marked "Not sure" were read by eye, corrected and used for
+training. Exam, before -> now: close plates right 96.6% -> 97.1% (wrong 0), road plates right 78.2% -> 80.1% (wrong 0.7%, unchanged).
+Recorded vehicles confirmed right: 52 -> 56 of 79, wrong 2 as before. Same speed.
+
 **Plates that come into full view late.** A plate that was hidden or cut off at first used up its 8 readings and was not read
 again when it was in full view (`AK3215` instead of `DL9CAK3215`). After the 8 quick readings it is now read every 0.45 s until
 two readings agree. And a vehicle saved with an uncertain plate becomes confirmed when the same plate is read for certain within

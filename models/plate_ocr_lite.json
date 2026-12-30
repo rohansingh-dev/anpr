@@ -1,7 +1,7 @@
 {
- "what": "two readers in one file, probabilities multiplied (training/join_ocr.py, limit 0.80)",
+ "what": "two readers in one file, probabilities multiplied (training/join_ocr.py, limit 0.75)",
  "date": "2026-12-30",
- "sha256": "aab8cb500a54cdced652e0a45ff058de2d5ceb9d5d3c330fc2cd19f84ddd9684",
+ "sha256": "3224dcf7f16debac22ed5168b4ec77a9fffad287f35a3706d59fde6bfb2a61b8",
  "readers": [
   {
    "d": 160,
@@ -11,28 +11,28 @@
   {
    "d": 224,
    "width": 2.2,
-   "trained": "the same, 16,000 steps, chosen on the dev cars"
+   "trained": "the same, 16,000 steps, then 2,500 + 6,000 steps with unsure plates of our own cameras read by eye"
   }
  ],
  "recorded_vehicles": {
   "vehicles": 79,
-  "confirmed_right": 52,
+  "confirmed_right": 56,
   "confirmed_wrong": 2
  },
  "plate_exam": {
   "close": {
-   "right_pct": 96.6,
+   "right_pct": 97.1,
    "wrong_pct": 0.0
   },
   "road": {
-   "right_pct": 78.2,
+   "right_pct": 80.1,
    "wrong_pct": 0.7
   }
  },
  "not_sure_plates": {
-  "plates": 72,
-  "right": 54,
-  "accepted": 44,
-  "accepted_wrong": 4
+  "plates": 59,
+  "right": 45,
+  "accepted": 38,
+  "accepted_wrong": 3
  }
 }
