@@ -65,4 +65,6 @@ Training data, field-camera pictures, base weights, old versions (`_archive/`), 
 `anpr_ocr_nrtr.onnx` (over GitHub's 100 MB file limit; the default settings do not use it). `README.md` mentions some of
 these. The training scripts are here to read; they do not run without the data.
 
-Licences: read the section at the end of `README.md` before commercial use, above all the one about AGPL-3.0 (Ultralytics).
+The Raspberry Pi models are missing on purpose: the old ones are AGPL-3.0 (Ultralytics) and new ones are not trained yet.
+
+Licences: read `LICENCES.md` before commercial use. Changes per version: `CHANGELOG.md`.

@@ -279,6 +279,14 @@ def reading_loss(logits, y, unsure=.2):
     return loss + unsure * even.sum() / (~nobody).sum()
 
 
+def rest():
+    """Leave the graphics card to the live cameras for so many milliseconds after each step (runs/dfine/rest_ms, 0 without the file)."""
+    f = ROOT / "runs/dfine/rest_ms"
+    if f.exists():
+        torch.cuda.synchronize()
+        time.sleep(float(f.read_text() or 0) / 1000)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", type=Path, help="folder for the new files; models/ only when it has proved better")
@@ -293,6 +301,7 @@ def main():
     ap.add_argument("--init", type=Path, help="continue from this .pt")
     ap.add_argument("--cut", type=float, default=GATE, help="certainty that a character needs to be accepted, see Export")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--data", type=Path, default=P.REAL, help="folder with labels.jsonl; datasets/ocr_own has our own cameras too")
     ap.add_argument("--test", action="store_true", help="measure the test cars too: once, for the reader that was chosen on the dev cars")
     a = ap.parse_args()
     if a.compare:
@@ -320,8 +329,8 @@ def main():
     ema = torch.optim.swa_utils.AveragedModel(model, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(0.999), use_buffers=True)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=0.05)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=a.steps, pct_start=0.08)
-    sets = held_out("dev")
-    stream = P.Stream(a.batch, a.workers, a.seed)
+    sets = held_out("dev", a.data)
+    stream = P.Stream(a.batch, a.workers, a.seed, real=a.data)
     print(f"{sum(p.numel() for p in model.parameters()) / 1e6:.2f} M parameters, {a.steps} steps of {a.batch}", flush=True)
     best, state, t0, tot = -1.0, None, time.time(), []
     try:
@@ -340,6 +349,7 @@ def main():
             sched.step()
             ema.update_parameters(model)
             tot.append(loss.detach())
+            rest()
             if step % 500 == 0 or step == a.steps:
                 m = measure(torch_reader(ema.module, dev), sets)
                 v = float(np.mean([x["exact"] for x in m["plates"].values()]))

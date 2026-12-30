@@ -33,7 +33,7 @@ because they need several frames.
 | 3 | Motion (*live*): the plate area (grown 50%) must overlap recent frame-to-frame change | anything on an empty, still road | `gate.min_motion` |
 | 4 | Plate verifier: two small CNNs (0.36 M parameters each) score together "is this a plate?" on the crop, **before** OCR | textures that look like plates to the detector | `models.verifier`, `gate.use_verifier`, `gate.verifier_threshold` |
 | 5 | Vehicle link: in `vehicle_first` every plate lies inside its vehicle by construction. In `full_frame` it is optional | plates on walls and boards; optional in `full_frame` because close-up gate cameras often see no whole vehicle | `gate.require_vehicle` |
-| 6 | OCR acceptance: valid Indian format **and** calibrated confidence ≥ 0.5 **and** weakest character ≥ 0.5 | blurred or invented text | `gate.require_valid_format`, `min_ocr_conf`, `min_char_prob` |
+| 6 | OCR acceptance: valid Indian format **and** calibrated confidence ≥ 0.5 **and** weakest character ≥ 0.65 | blurred or invented text | `gate.require_valid_format`, `min_ocr_conf`, `min_char_prob` |
 | 7 | Confirmation (*live*): ≥ 2 accepted reads that agree, from a plate that moved or sits on a vehicle, **or** 1 read with confidence ≥ 0.97 on a verified (≥ 0.9) plate linked to a vehicle. The default fast OCR never reaches 0.97, so with it two agreeing reads are always needed | one-off misreads; the same hallucination repeated by a static texture | `gate.confirm_min_support`, `confirm_single_conf`, `confirm_single_verifier`, `confirm_require_moved_or_vehicle` |
 
 Only **confirmed** plates are pushed as the SSE `plate` event, sent to `plate` webhooks
@@ -65,6 +65,15 @@ Events also carry `extra.accepted_reads`, `extra.verifier`, `extra.linked_vehicl
 `extra.plate_moved` and `extra.plate_reads` (every read with its confidence) for audit.
 
 ## 4. Measurements
+
+**Newer models (2026-12-30).** The tables below are older. Plate exam with the models of today, share of different numbers:
+
+| Set | Server: found / right / wrong | Raspberry Pi models (laptop CPU): found / right / wrong |
+|---|---|---|
+| Close | 99.3 / 96.6 / 0.0 % | 100.0 / 96.6 / 0.0 % |
+| Road | 89.1 / 78.2 / 0.7 % | 98.0 / 84.2 / 0.7 % |
+
+The tables below name the Raspberry Pi models that were used until then (`anpr_veh7_n_416`, `plate_yolo11n`).
 
 On 2026-12-23 the two plate detectors, the plate verifier and the fast OCR were trained again. In the tables
 **before** is the program and the plate models of 2026-12-22 (kept in `_archive/models_2026-12-22/`) and **now** the

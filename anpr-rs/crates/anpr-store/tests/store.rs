@@ -868,3 +868,36 @@ fn pages_are_complete_and_ordered_whichever_index_serves_them() {
         assert_paged(&store, &all, &q);
     }
 }
+
+/// A vehicle is saved at first sight and replaced when it is finished: pollers get it once,
+/// finished, and nothing of the first version stays.
+#[test]
+fn an_event_in_view_is_replaced_and_polled_once() {
+    let dir = TempDir::new("in-view");
+    let store = Store::open(config(&dir, 30, 50.0)).expect("open");
+    let mut first = event("evt_a", "gate", 1_700_000_000_000, None);
+    first.extra = serde_json::json!({"track_id": 1, "in_view": true});
+    store.replace_event_for("", &mut first).unwrap();
+    let mut other = event("evt_b", "gate", 1_700_000_000_500, None);
+    store.insert_event(&mut other).unwrap();
+    let poll = |after| store.query_events(&EventQuery { after_seq: Some(after), ..Default::default() }).unwrap();
+    assert_eq!(poll(0).iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["evt_b"]);
+    assert_eq!(store.query_events(&EventQuery::default()).unwrap().len(), 2);
+
+    let mut last = event("evt_a", "gate", 1_700_000_001_000, Some("DL1CAB1234"));
+    last.extra = serde_json::json!({"track_id": 1});
+    store.replace_event_for("", &mut last).unwrap();
+    assert!(last.seq > other.seq);
+    let new = poll(other.seq);
+    assert_eq!((new.len(), new[0].plate_text.as_deref()), (1, Some("DL1CAB1234")));
+    assert_eq!(store.query_events(&EventQuery::default()).unwrap().len(), 2);
+
+    let mut left = event("evt_c", "gate", 1_700_000_002_000, None);
+    left.extra = serde_json::json!({"track_id": 2, "in_view": true});
+    store.replace_event_for("", &mut left).unwrap();
+    assert!(poll(last.seq).is_empty());
+    assert_eq!(store.finish_events_in_view().unwrap(), 1);
+    assert_eq!(poll(last.seq)[0].id, "evt_c");
+    assert_eq!(store.finish_events_in_view().unwrap(), 0);
+    assert!(store.remove_event("evt_c").unwrap() && !store.remove_event("evt_c").unwrap());
+}

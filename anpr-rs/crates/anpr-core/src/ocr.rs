@@ -122,16 +122,37 @@ impl PlateReader {
         }
     }
 
-    fn read_slots(&self, frame: &Frame<'_>, region: &BBox, is_valid: &dyn Fn(&str) -> bool) -> Result<OcrRead> {
+    /// One run of a "slots" model: (slots, vocab, probabilities).
+    fn slots(&self, frame: &Frame<'_>, region: &BBox) -> Result<(usize, usize, Vec<f32>)> {
         let t = stretch_tensor_area(frame, region, self.in_h, self.in_w, ChannelOrder::Rgb)?;
         let (shape, p) = self.model.run(t.view())?;
         let (slots, vocab) = match shape.as_slice() {
             [1, s, v] | [s, v] => (*s as usize, *v as usize),
             _ => return Err(anyhow!("unexpected OCR output shape {shape:?}")),
         };
-        if p.len() < slots * vocab || vocab != self.tokens.len() + 1 {
+        if slots == 0 || p.len() < slots * vocab || vocab != self.tokens.len() + 1 {
             bail!("OCR output {shape:?} does not match the {}-character charset", self.tokens.len());
         }
+        Ok((slots, vocab, p))
+    }
+
+    fn read_slots(&self, frame: &Frame<'_>, region: &BBox, is_valid: &dyn Fn(&str) -> bool) -> Result<OcrRead> {
+        let (slots, vocab, mut p) = self.slots(frame, region)?;
+        if argmax(&p[..vocab]).0 != 0 {
+            // Three slightly different cut-outs, averaged: a letter that changes with a pixel
+            // more or less (R/P, D/C on small plates) loses confidence or is outvoted.
+            let (dx, dy) = (0.03 * region.w(), 0.04 * region.h());
+            let views = [
+                BBox::new(region.x1 + dx, region.y1 + dy, region.x2 + dx, region.y2 + dy),
+                BBox::new(region.x1 - dx, region.y1 - dy, region.x2 - dx, region.y2 - dy),
+            ];
+            for v in &views {
+                let (_, _, q) = self.slots(frame, &v.clamp(frame.width as f32, frame.height as f32))?;
+                p.iter_mut().zip(&q).for_each(|(a, b)| *a += b);
+            }
+            p.iter_mut().for_each(|a| *a /= (1 + views.len()) as f32);
+        }
+        delhi_letter(&mut p, vocab, &self.tokens);
         let (mut raw, mut cs, mut ms) = (String::new(), Vec::new(), Vec::new());
         for k in 0..slots {
             let row = &p[k * vocab..(k + 1) * vocab];
@@ -263,6 +284,33 @@ impl PlateReader {
     }
 }
 
+/// Delhi's districts end at 18: after `DL2` to `DL9` comes the category letter, never a digit.
+/// `DL95CK0289` is `DL9SCK0289`, so the fourth place is read among the letters only.
+fn delhi_letter(p: &mut [f32], vocab: usize, tokens: &[String]) {
+    if p.len() < 4 * vocab {
+        return;
+    }
+    let at = |k: usize| match argmax(&p[k * vocab..(k + 1) * vocab]).0 {
+        0 => "",
+        id => tokens[id - 1].as_str(),
+    };
+    let digit = |t: &str| t.bytes().all(|c| c.is_ascii_digit()) && !t.is_empty();
+    if at(0) != "D" || at(1) != "L" || !digit(at(2)) || matches!(at(2), "0" | "1") || !digit(at(3)) {
+        return;
+    }
+    let row = &mut p[3 * vocab..4 * vocab];
+    row[0] = 0.0;
+    for (v, t) in row[1..].iter_mut().zip(tokens) {
+        if digit(t) {
+            *v = 0.0;
+        }
+    }
+    let sum: f32 = row.iter().sum();
+    if sum > 0.0 {
+        row.iter_mut().for_each(|v| *v /= sum);
+    }
+}
+
 fn argmax(row: &[f32]) -> (usize, f32) {
     row.iter().enumerate().fold((0, f32::MIN), |(bi, bv), (i, &v)| if v > bv { (i, v) } else { (bi, bv) })
 }
@@ -365,6 +413,31 @@ pub fn beam_read(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_delhi_plate_has_a_letter_after_a_one_digit_district() {
+        let tokens: Vec<String> = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ".chars().map(|c| c.to_string()).collect();
+        let vocab = tokens.len() + 1;
+        let id = |c: char| tokens.iter().position(|t| t.starts_with(c)).expect("known") + 1;
+        // every place certain, but the fourth is 60 % `5`, 30 % `S`, 10 % `B`
+        let read = |text: &str| {
+            let mut p = vec![0.0f32; 14 * vocab];
+            for (k, c) in text.chars().enumerate() {
+                p[k * vocab + id(c)] = 1.0;
+            }
+            for (c, v) in [(text.chars().nth(3).expect("4"), 0.6), ('S', 0.3), ('B', 0.1)] {
+                p[3 * vocab + id(c)] = v;
+            }
+            delhi_letter(&mut p, vocab, &tokens);
+            let (k, v) = argmax(&p[3 * vocab..4 * vocab]);
+            (tokens[k - 1].clone(), v)
+        };
+        let (c, v) = read("DL95CK0289");
+        assert_eq!(c, "S");
+        assert!((v - 0.75).abs() < 1e-5, "{v}");
+        assert_eq!(read("DL15CK0289").0, "5", "district 15 exists");
+        assert_eq!(read("HR55CK0289").0, "5", "other states have such districts");
+    }
 
     #[test]
     fn beam_prefers_valid() {

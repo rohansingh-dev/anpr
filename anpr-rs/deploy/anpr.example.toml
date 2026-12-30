@@ -164,14 +164,14 @@ sessions_per_model = 0
 # shirts, walls and road texture can never become a plate.
 #
 # Stage 1, vehicles: the Indian 7-class model (car, motorcycle, auto_rickshaw,
-# tempo, truck, bus, bicycle). Raspberry Pi: models/anpr_veh7_n_416.onnx.
-# A COCO model (e.g. models/vehicle_coco640.onnx) also works, with COCO types.
+# tempo, truck, bus, bicycle, other). Raspberry Pi: see anpr.pi.toml.
+# A COCO model (e.g. models/person_dfine_s.onnx) also works, with COCO types.
 # Empty: vehicles come from the plate detector's own vehicle class.
-vehicle_detector = "models/anpr_veh7_n.onnx"
+vehicle_detector = "models/vehicle_dfine_s.onnx"
 
 # Stage 2, plates: run on the vehicle crops (and over the whole frame in
-# full_frame mode). Raspberry Pi: models/plate_yolo11n.onnx.
-detector = "models/plate_yolo11s.onnx"
+# full_frame mode).
+detector = "models/plate_dfine_s.onnx"
 
 # Optional COCO vehicle typer: types the untyped "vehicle" boxes of a 2-class
 # plate/vehicle detector when no typed vehicle_detector is set. Not loaded when
@@ -193,8 +193,13 @@ ocr_charset = ""
 # (plate_verifier.json); override with [gate] verifier_threshold.
 verifier = "models/plate_verifier.onnx"
 
-# Optional vehicle colour classifier (ONNX). Empty = built-in HSV heuristic.
-color = ""
+# Vehicle colour model (ONNX). Empty = built-in HSV rule, much less accurate.
+# Black-and-white pictures (infrared at night) never get a colour.
+color = "models/vehicle_color.onnx"
+
+# COCO model with a person class: removes "vehicles" that are only a person.
+# Empty = off (saves one model run per picture).
+person_detector = "models/person_dfine_s.onnx"
 
 
 # -----------------------------------------------------------------------------
@@ -206,7 +211,7 @@ plate_conf = 0.35
 vehicle_conf = 0.40
 
 # Non-maximum-suppression IoU threshold.
-iou = 0.45
+iou = 0.60
 
 # How plates are searched. "vehicle_first": vehicles first, then plates only
 # inside them (overview / road cameras; small far vehicles are enlarged).
@@ -220,6 +225,11 @@ min_vehicle_px = 40.0    # skip vehicles whose shorter side is smaller (pixels)
 crop_margin = 0.08       # margin around each vehicle box (fraction per side)
 crops_per_run = 9        # vehicle crops packed into one plate-detector run (1, 4 or 9)
 max_crop_upscale = 3.0   # small far vehicles are enlarged at most this much
+
+# Vehicle boxes that are none:
+max_vehicle_area_frac = 0.6  # boxes over this share of the frame (fog, glare) ...
+big_vehicle_conf = 0.55      # ... need at least this confidence
+person_keep_conf = 0.60      # at or above this, never removed as "only a person"
 
 # The interface spec also lists min_plate_w / min_plate_h here; this server
 # reads them from [gate] below.
@@ -243,7 +253,7 @@ require_vehicle = false         # plate centre must lie inside a detected vehicl
                                 # cameras where the vehicle fills the frame
                                 # (per-camera override: require_vehicle)
 min_ocr_conf = 0.50             # OCR acceptance: calibrated confidence ...
-min_char_prob = 0.50            # ... and weakest character probability (lower
+min_char_prob = 0.65            # ... and weakest character probability (lower
                                 # values, e.g. 0.3, let blurred plates through
                                 # with wrong characters)
 require_valid_format = true     # only Indian formats (standard, BH, temporary,
@@ -321,7 +331,7 @@ iou_match = 0.25               # IoU needed to continue a track
 low_conf = 0.15                # second-stage (ByteTrack-style) association threshold
 max_missed_ms = 1500           # a track ends after being unseen this long
 min_hits = 2                   # frames before a track may emit an event
-max_ocr_per_track = 4          # OCR budget per vehicle
+max_ocr_per_track = 4          # OCR budget per vehicle (with a graphics card: 8 confirms more plates)
 min_plate_quality = 0.15       # never OCR plate crops below this quality (0..1)
 confident_score = 0.85         # early emit when the vote score reaches this
 dedupe_window_ms = 30000       # same plate on the same camera within this window = one event
@@ -333,9 +343,13 @@ high_conf = 0.30               # detections at/above this start tracks (first as
 min_missed_frames = 2          # analysed frames a track must be missed in before it can end
 single_read_conf = 0.97        # one accepted read this confident can make a vote confident
 reread_interval_ms = 1000      # re-read a plate with < 2 supporting reads this long after the
-                               # previous attempt (0 disables)
+                               # previous attempt (0 disables; with a graphics card: 150)
+single_hit_conf = 0.6          # a vehicle seen in fewer than min_hits pictures still counts when its
+                               # type is at least this sure (above 1.0 = off)
+no_plate_conf = 0.0            # without a plate: report only when the type is this sure and the vehicle
+                               # was fully in view or seen for 1 s (0 = all; 0.6 keeps scraps out)
 verify_interval_ms = 0         # identity check (0 = off): re-read an established plate at this
-                               # interval (e.g. 3000) to notice a track that jumped to another
+                               # interval (e.g. 500) to notice a track that jumped to another
                                # vehicle; the interval doubles while the reads agree
 
 

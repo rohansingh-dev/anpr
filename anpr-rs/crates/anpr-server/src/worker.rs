@@ -52,6 +52,10 @@ pub fn way_to(spec: &CameraSpec, state: &AppState) -> anyhow::Result<(CameraConf
     Ok((cfg, gate))
 }
 
+/// A camera that sends nothing for this long is connected again: every second without
+/// pictures is vehicles missed.
+const SILENT_MS: u64 = 4_000;
+
 pub fn camera_config(spec: &CameraSpec, state: &AppState) -> CameraConfig {
     CameraConfig {
         id: spec.id.clone(),
@@ -64,6 +68,9 @@ pub fn camera_config(spec: &CameraSpec, state: &AppState) -> CameraConfig {
         ffmpeg_path: state.cfg.stream.ffmpeg_path.clone(),
         realtime: spec.realtime,
         loop_file: spec.loop_file,
+        read_timeout_ms: SILENT_MS,
+        connect_timeout_ms: 20_000,
+        reconnect_initial_ms: 300,
         ..CameraConfig::default()
     }
 }

@@ -499,7 +499,7 @@ impl LiveCameras {
                 return Err(full(MAX_LIVE / 2));
             }
         }
-        let first_track = self.left.lock().get(id).map_or(1, |l| l.next_track);
+        let first_track = self.left.lock().get(id).map_or(1, |l| l.next_track).max(crate::analysis::first_number(state, id));
         let cam = LiveCamera::new(state, id, first_track);
         map.insert(id.into(), cam.clone());
         tracing::info!(camera = id, "live camera started");

@@ -68,7 +68,7 @@ impl Default for GateConfig {
             require_vehicle: false,
             min_ocr_conf: 0.50,
             // 0.5: at 0.3 the large OCR still gave 3 of 33 unreadable field plates a number
-            min_char_prob: 0.50,
+            min_char_prob: 0.65,
             require_valid_format: true,
             min_motion: 0.02,
             static_zones: true,

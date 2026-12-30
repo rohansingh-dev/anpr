@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use anpr_camera::{MotionGate, VideoFrame};
@@ -14,7 +15,7 @@ use anpr_core::gate::{self, ConfirmInput, PlateStatus, ReadStatus};
 use anpr_core::imageops::{crop, decode_image, encode_jpeg};
 use anpr_core::{BBox, Frame, FrameObs, GateConfig, RgbImage, SiteState};
 use anpr_store::EventRecord;
-use anpr_track::{FrameAssoc, PlateDet, PlateRead, Tracker, VehicleDet, VehicleEvent, VoteResult};
+use anpr_track::{FrameAssoc, PlateDet, PlateRead, SkipReason, Tracker, VehicleDet, VehicleEvent, VoteResult};
 use axum::body::Bytes;
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -120,8 +121,31 @@ pub struct WorkerStats {
     pub avg_analyse_ms: f32,
 }
 
+/// The event of a vehicle still in view.
+struct OpenEvent {
+    id: String,
+    /// Plate it was last written with, and the time of the picture.
+    plate: Option<String>,
+    at_ms: i64,
+    /// Its photo shows the whole vehicle.
+    whole: bool,
+}
+
+/// The pictures kept of one vehicle.
+struct Shots {
+    read: Option<Picture>,
+    photo: Option<Picture>,
+}
+
+impl Shots {
+    /// The picture for the event, and the one with its plate when that is another.
+    fn of(self, ev: &VehicleEvent, last: Option<Picture>) -> (Option<Picture>, Option<Picture>) {
+        if ev.is_photo { (self.photo.or(last), self.read.filter(|_| ev.read_plate_bbox.is_some())) } else { (self.read.or(last), None) }
+    }
+}
+
 /// What is remembered about one track beyond what the tracker knows.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct TrackNotes {
     reads: Vec<(String, f32, bool)>,
     best_verifier: f32,
@@ -154,6 +178,8 @@ pub enum Seen {
 /// Writes events of a camera (pictures, database row, live messages) on its own thread,
 /// in order, so the analysis thread never waits for JPEG encoding or the disk.
 struct EventWriter {
+    /// Jobs not done yet.
+    waiting: Arc<AtomicUsize>,
     tx: Option<std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -161,22 +187,26 @@ struct EventWriter {
 impl EventWriter {
     fn new(camera: &str) -> Self {
         let (tx, rx) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let left = waiting.clone();
         let thread = std::thread::Builder::new()
             .name(format!("anpr-save-{camera}"))
             .spawn(move || {
                 for job in rx {
                     job();
+                    left.fetch_sub(1, Ordering::Relaxed);
                 }
             })
             .inspect_err(|e| tracing::error!(camera, "event writer thread not started: {e}"))
             .ok();
-        Self { tx: thread.as_ref().map(|_| tx), thread }
+        Self { waiting, tx: thread.as_ref().map(|_| tx), thread }
     }
 
     /// Runs `job` on the writer thread, or here when there is none.
     fn run(&self, job: Box<dyn FnOnce() + Send>) {
         match &self.tx {
             Some(tx) => {
+                self.waiting.fetch_add(1, Ordering::Relaxed);
                 if let Err(e) = tx.send(job) {
                     (e.0)();
                 }
@@ -215,6 +245,10 @@ pub struct CameraAnalysis {
     site: SiteState,
     tracks: HashMap<u64, TrackNotes>,
     evidence: HashMap<u64, Picture>,
+    /// Best photo of each vehicle; `evidence` is the picture its plate was read best in.
+    photos: HashMap<u64, Picture>,
+    /// Vehicles saved at first sight and not finished yet, by track.
+    open: HashMap<u64, OpenEvent>,
     last: Option<Picture>,
     stats: Arc<Mutex<WorkerStats>>,
     preview: LastPicture,
@@ -236,6 +270,14 @@ pub fn gate_for(spec: &CameraSpec, base: &GateConfig) -> GateConfig {
     g
 }
 
+/// Where the vehicle numbers of a camera go on after a restart.
+pub fn first_number(state: &AppState, camera: &str) -> u64 {
+    state.store.next_vehicle_number(camera).unwrap_or_else(|e| {
+        tracing::error!(camera, "vehicle numbers start at 1 again: {e:#}");
+        1
+    })
+}
+
 pub fn roi_px(roi: Option<[f32; 4]>, w: u32, h: u32) -> Option<BBox> {
     roi.map(|r| BBox::from_norm(r, w, h)).filter(|b| b.w() >= 32.0 && b.h() >= 32.0)
 }
@@ -253,7 +295,8 @@ impl CameraAnalysis {
         let keep_preview = state.cfg.stream.preview;
         let label = spec.id.clone();
         let writer = EventWriter::new(&spec.id);
-        let mut me = Self::new(state, spec, label, false, keep_preview, 1, stats, preview);
+        let first_track = first_number(&state, &spec.id);
+        let mut me = Self::new(state, spec, label, false, keep_preview, first_track, stats, preview);
         me.writer = Some(writer);
         me
     }
@@ -292,6 +335,8 @@ impl CameraAnalysis {
             site: SiteState::new(state.cfg.static_zones.clone()),
             tracks: HashMap::new(),
             evidence: HashMap::new(),
+            photos: HashMap::new(),
+            open: HashMap::new(),
             last: None,
             stats,
             preview,
@@ -305,6 +350,11 @@ impl CameraAnalysis {
     pub fn picture(&mut self, vf: &VideoFrame, pic: Picture, allowed: impl FnOnce() -> bool) -> anyhow::Result<Seen> {
         self.state.metrics.frames.with_label_values(&[self.label.as_str()]).inc();
         self.stats.lock().frames += 1;
+        // Half-decoded video must not be read, saved or shown.
+        if Frame::new(vf.width, vf.height, &vf.data).is_ok_and(|f| anpr_core::imageops::looks_damaged(&f)) {
+            tracing::debug!(camera = %self.spec.id, "damaged picture skipped");
+            return Ok(Seen::Still);
+        }
         let (moved, _score) = self.motion.check(vf, self.spec.roi);
         let seen = if !moved {
             Ok(Seen::Still)
@@ -327,17 +377,94 @@ impl CameraAnalysis {
     pub fn finished(&mut self, now_ms: i64) -> Vec<Value> {
         let events = self.tracker.take_events(now_ms);
         let given = self.give(events);
+        self.note_skipped();
+        self.save_in_view();
         // Tracks that ended without an event; each one holds a whole picture.
         let tracker = &self.tracker;
         self.tracks.retain(|tid, _| tracker.view(*tid).is_some());
         self.evidence.retain(|tid, _| tracker.view(*tid).is_some());
+        self.photos.retain(|tid, _| tracker.view(*tid).is_some_and(|v| !v.reported));
         given
     }
 
     /// Ends every track and returns the events that were still open.
     pub fn flush(&mut self, now_ms: i64) -> Vec<Value> {
         let events = self.tracker.flush(now_ms);
-        self.give(events)
+        let given = self.give(events);
+        self.note_skipped();
+        self.drop_unfinished();
+        given
+    }
+
+    /// Cameras: saves each vehicle as soon as its plate is confirmed (one without a confirmed
+    /// plate is saved when it is finished), and again when more is known. Its event is replaced by the final one when the vehicle is finished; nobody
+    /// is notified before that, only the dashboard shows it.
+    fn save_in_view(&mut self) {
+        let Some(writer) = self.writer.as_ref().filter(|_| self.save) else { return };
+        // Finished vehicles come first: each waiting job holds a whole picture.
+        if writer.waiting.load(Ordering::Relaxed) > MAX_WAITING {
+            self.drop_unfinished();
+            return;
+        }
+        let mut ids: Vec<u64> = self.evidence.keys().copied().collect();
+        ids.sort_unstable();
+        for tid in ids {
+            let Some(ev) = self.tracker.glimpse(tid) else { continue };
+            let plate = ev.plate.as_ref().map(|p| p.text.clone()).filter(|t| !t.is_empty());
+            let same = |o: &OpenEvent| (o.plate == plate || plate.is_none()) && (o.whole || !ev.whole_vehicle);
+            if self.open.get(&tid).is_some_and(|o| same(o) || ev.last_seen_ms - o.at_ms < 1_000) {
+                continue;
+            }
+            let notes = self.tracks.get(&tid).cloned().unwrap_or_default();
+            let linked = notes.linked || ev.vehicle_bbox.is_some();
+            if !self.open.contains_key(&tid) && self.verdict(ev.plate.as_ref(), &notes, linked).0 != PlateStatus::Confirmed {
+                continue;
+            }
+            let pic = Shots { read: self.evidence.get(&tid).cloned(), photo: self.photos.get(&tid).cloned() }.of(&ev, None);
+            let id = self.open.get(&tid).map_or_else(new_event_id, |o| o.id.clone());
+            self.open.insert(tid, OpenEvent { id, plate, at_ms: ev.last_seen_ms, whole: ev.whole_vehicle });
+            if let Err(e) = self.emit(&ev, &notes, pic, true) {
+                tracing::warn!(camera = %self.spec.id, "vehicle in view not saved: {e:#}");
+            }
+        }
+        self.drop_unfinished();
+    }
+
+    /// Takes back what was saved at first sight of a track that turned out to be a vehicle
+    /// already saved (merged into it, or recognised by its plate).
+    fn drop_unfinished(&mut self) {
+        let tracker = &self.tracker;
+        let gone: Vec<u64> = self.open.keys().copied().filter(|tid| tracker.view(*tid).is_none_or(|v| v.reported)).collect();
+        for tid in gone {
+            let (Some(open), Some(writer)) = (self.open.remove(&tid), &self.writer) else { continue };
+            let (state, cam) = (self.state.clone(), self.spec.id.clone());
+            writer.run(Box::new(move || match state.store.remove_event(&open.id) {
+                Ok(_) => state.publish("seen", &cam, &json!({"id": open.id, "camera_id": cam, "removed": true})),
+                Err(e) => tracing::warn!(camera = %cam, "repeated vehicle stays saved: {e:#}"),
+            }));
+        }
+    }
+
+    /// Vehicle numbers without an event go on a check list with a picture and the reason:
+    /// `<data_dir>/unsaved/<day>/list.csv`. It is for whoever runs the server; nothing reads it.
+    fn note_skipped(&mut self) {
+        let skipped = self.tracker.take_skipped();
+        let Some(writer) = self.writer.as_ref().filter(|_| self.save) else { return };
+        for (ev, why) in skipped {
+            let (why, of) = match why {
+                SkipReason::Repeat(of) => ("repeat", of.to_string()),
+                SkipReason::Unqualified if ev.vehicle_bbox.is_none() => ("no_vehicle", String::new()),
+                SkipReason::Unqualified => ("left_out", String::new()),
+            };
+            let kept = if ev.is_photo { &self.photos } else { &self.evidence };
+            let pic = kept.get(&ev.track_id).cloned();
+            let (dir, cam) = (self.state.cfg.data_dir().join("unsaved"), self.spec.id.clone());
+            writer.run(Box::new(move || {
+                if let Err(e) = write_skipped(&dir, &cam, &ev, why, &of, pic.as_ref()) {
+                    tracing::warn!(camera = %cam, "check list of unsaved vehicles: {e:#}");
+                }
+            }));
+        }
     }
 
     fn analyse(&mut self, vf: &VideoFrame, pic: &Picture) -> anyhow::Result<Look> {
@@ -383,6 +510,9 @@ impl CameraAnalysis {
         }
         for tid in &assoc.vehicle_tracks {
             self.tracks.entry(*tid).or_default().linked = true;
+        }
+        for tid in &assoc.photo_improved {
+            self.photos.insert(*tid, pic.clone());
         }
         for tid in &assoc.evidence_improved {
             self.evidence.insert(*tid, pic.clone());
@@ -539,8 +669,8 @@ impl CameraAnalysis {
         for ev in events {
             let tid = ev.track_id;
             let notes = self.tracks.remove(&tid).unwrap_or_default();
-            let pic = self.evidence.remove(&tid).or_else(|| self.last.clone());
-            let status = match self.emit(&ev, &notes, pic) {
+            let pic = Shots { read: self.evidence.remove(&tid), photo: self.photos.remove(&tid) }.of(&ev, self.last.clone());
+            let status = match self.emit(&ev, &notes, pic, false) {
                 Ok(Some((event, status))) => {
                     out.push(event);
                     status
@@ -560,8 +690,9 @@ impl CameraAnalysis {
         out
     }
 
-    /// Makes the event of a finished vehicle; `None` for a track that was none.
-    fn emit(&mut self, ev: &VehicleEvent, notes: &TrackNotes, pic: Option<Picture>) -> anyhow::Result<Option<(Value, PlateStatus)>> {
+    /// Makes the event of a finished vehicle, or of one still `in_view`; `None` for a track
+    /// that was none.
+    fn emit(&mut self, ev: &VehicleEvent, notes: &TrackNotes, (pic, read_pic): (Option<Picture>, Option<Picture>), in_view: bool) -> anyhow::Result<Option<(Value, PlateStatus)>> {
         let state = self.state.clone();
         let cam = self.spec.id.clone();
         let plate = ev.plate.as_ref().filter(|p| !p.text.is_empty());
@@ -580,8 +711,9 @@ impl CameraAnalysis {
             _ => None,
         };
         let info = plate.map(|p| anpr_plate::parse(&p.text));
+        let known = if in_view { self.open.get(&ev.track_id).map(|o| o.id.clone()) } else { self.open.remove(&ev.track_id).map(|o| o.id) };
         let mut rec = EventRecord {
-            id: format!("evt_{}", uuid::Uuid::new_v4().simple()),
+            id: known.unwrap_or_else(new_event_id),
             camera_id: cam.clone(),
             source: "live".into(),
             ts_ms: ev.best_ts_ms,
@@ -609,6 +741,7 @@ impl CameraAnalysis {
                 "linked_vehicle": ci.linked_vehicle,
                 "plate_moved": ci.plate_moved,
                 "track_id": ev.track_id,
+                "whole_vehicle": ev.whole_vehicle,
                 "first_seen_ms": ev.first_seen_ms,
                 "last_seen_ms": ev.last_seen_ms,
                 "emit_reason": ev.reason,
@@ -618,6 +751,12 @@ impl CameraAnalysis {
             ..Default::default()
         };
 
+        if in_view {
+            rec.extra["in_view"] = json!(true);
+            rec.extra["emit_reason"] = Value::Null;
+        }
+
+        let plate_shot = read_pic.zip(ev.read_plate_bbox.as_ref().map(cb));
         let evidence = self.save && (confirmed || plate.is_none() || state.cfg.stream.save_unconfirmed_evidence);
         if let (true, Some(writer)) = (self.save, &self.writer) {
             // Camera: the answer is only counted, so it is given now; pictures, row and
@@ -626,16 +765,23 @@ impl CameraAnalysis {
                 rec.ts = chrono::DateTime::from_timestamp_millis(rec.ts_ms).map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)).unwrap_or_default();
             }
             let payload = state.event_json(&rec);
-            self.count_event(status, rec.ts_ms);
+            if !in_view {
+                self.count_event(status, rec.ts_ms);
+            }
             let (owner, plate_text) = (self.owner.clone(), plate.map(|p| p.text.clone()));
             let job_state = state.clone();
             writer.run(Box::new(move || {
                 let state = job_state;
                 let mut rec = rec;
                 if let (Some(pic), Some(mut img), true) = (pic, img, evidence) {
-                    save_pictures(&state, &mut rec, &pic, &mut img, plate_text.as_deref(), confirmed);
+                    if in_view {
+                        save_crops(&state, &mut rec, &img, plate_shot);
+                    } else {
+                        save_pictures(&state, &mut rec, &pic, &mut img, plate_shot, plate_text.as_deref(), confirmed);
+                    }
                 }
-                match state.store.insert_event_for(&owner, &mut rec) {
+                match state.store.replace_event_for(&owner, &mut rec) {
+                    Ok(()) if in_view => state.publish("seen", &rec.camera_id, &state.event_json(&rec)),
                     Ok(()) => {
                         let payload = state.event_json(&rec);
                         announce(&state, &rec.camera_id, &payload, confirmed, !rec.watchlist_hits.is_empty());
@@ -650,7 +796,7 @@ impl CameraAnalysis {
             return Ok(Some((payload, status)));
         }
         if let (Some(pic), Some(img), true) = (&pic, &mut img, evidence) {
-            save_pictures(&state, &mut rec, pic, img, plate.map(|p| p.text.as_str()), confirmed);
+            save_pictures(&state, &mut rec, pic, img, plate_shot, plate.map(|p| p.text.as_str()), confirmed);
         }
         let stored = if self.save {
             match state.store.insert_event_for(&self.owner, &mut rec) {
@@ -719,25 +865,84 @@ fn announce(state: &AppState, cam: &str, payload: &Value, confirmed: bool, watch
 }
 
 /// Saves the pictures of an event; one that cannot be written is left out. Draws on `img`.
-fn save_pictures(state: &AppState, rec: &mut EventRecord, pic: &Picture, img: &mut RgbImage, plate: Option<&str>, confirmed: bool) {
+fn new_event_id() -> String {
+    format!("evt_{}", uuid::Uuid::new_v4().simple())
+}
+
+/// Vehicles still in view are not saved while more jobs than this wait for the disk.
+const MAX_WAITING: usize = 6;
+
+/// Days the check list of unsaved vehicles is kept.
+const UNSAVED_DAYS: i64 = 7;
+
+fn write_skipped(dir: &std::path::Path, cam: &str, ev: &VehicleEvent, why: &str, of: &str, pic: Option<&Picture>) -> anyhow::Result<()> {
+    use std::io::Write;
+    let time = chrono::DateTime::from_timestamp_millis(ev.best_ts_ms).unwrap_or_default().with_timezone(&chrono::Local);
+    let day = dir.join(time.format("%Y-%m-%d").to_string());
+    if !day.is_dir() {
+        std::fs::create_dir_all(&day)?;
+        let oldest = (time - chrono::Duration::days(UNSAVED_DAYS)).format("%Y-%m-%d").to_string();
+        for old in std::fs::read_dir(dir)?.flatten() {
+            let name = old.file_name().to_string_lossy().into_owned();
+            if chrono::NaiveDate::parse_from_str(&name, "%Y-%m-%d").is_ok() && name < oldest {
+                std::fs::remove_dir_all(old.path())?;
+            }
+        }
+    }
+    let mut file = String::new();
+    if let (Some(pic), Some(b)) = (pic, ev.vehicle_bbox.or(ev.plate_bbox)) {
+        let img = pic.open()?;
+        if let Some(c) = crop(&img.view(), &cb(&b)) {
+            file = format!("{cam}_{}_{why}.jpg", ev.track_id);
+            std::fs::write(day.join(&file), encode_jpeg(&c.view(), 80)?)?;
+        }
+    }
+    let list = day.join("list.csv");
+    let fresh = !list.exists();
+    let mut out = std::fs::OpenOptions::new().create(true).append(true).open(list)?;
+    if fresh {
+        writeln!(out, "time,camera_id,number,reason,saved_as,vehicle_type,confidence,pictures,plate,file")?;
+    }
+    let plate = ev.plate.as_ref().map_or("", |p| p.text.as_str());
+    let line = format!("{},{cam},{},{why},{of},{},{:.2},{},{plate},{file}\n", time.format("%H:%M:%S"), ev.track_id, ev.vehicle_class, ev.vehicle_class_conf, ev.hits);
+    out.write_all(line.as_bytes())?;
+    Ok(())
+}
+
+fn keep_picture(state: &AppState, rec: &EventRecord, kind: &str, jpeg: anyhow::Result<Bytes>) -> Option<String> {
+    let saved = jpeg.and_then(|j| state.store.save_evidence(&rec.camera_id, rec.ts_ms, &rec.id, kind, &j));
+    saved.inspect_err(|e| tracing::warn!(camera = %rec.camera_id, "{kind} picture not saved: {e:#}")).ok()
+}
+
+/// The small pictures of the vehicle and its plate. `plate_shot`: the picture the plate was
+/// read in and its place there, when that is not `img`.
+fn save_crops(state: &AppState, rec: &mut EventRecord, img: &RgbImage, plate_shot: Option<(Picture, BBox)>) {
+    let cfg = &state.cfg.stream;
+    if !cfg.save_plate_crop {
+        return;
+    }
+    let as_box = |b: [f32; 4]| BBox::new(b[0], b[1], b[2], b[3]);
+    let (w, h) = (img.width as f32, img.height as f32);
+    let near = |i: &RgbImage, b: BBox| crop(&i.view(), &b.expand(0.15, 0.25, i.width as f32, i.height as f32));
+    let read = plate_shot.and_then(|(p, b)| near(&p.open().ok()?, b));
+    if let Some(c) = read.or_else(|| near(img, as_box(rec.plate_bbox?))) {
+        rec.plate_image = keep_picture(state, rec, "plate", encode_jpeg(&c.view(), 92).map(Bytes::from));
+    }
+    if let Some(c) = rec.vehicle_bbox.and_then(|b| crop(&img.view(), &as_box(b).expand(0.04, 0.04, w, h))) {
+        rec.vehicle_image = keep_picture(state, rec, "vehicle", encode_jpeg(&c.view(), cfg.jpeg_quality).map(Bytes::from));
+    }
+}
+
+fn save_pictures(state: &AppState, rec: &mut EventRecord, pic: &Picture, img: &mut RgbImage, plate_shot: Option<(Picture, BBox)>, plate: Option<&str>, confirmed: bool) {
     let cfg = &state.cfg.stream;
     let q = cfg.jpeg_quality;
     let as_box = |b: [f32; 4]| BBox::new(b[0], b[1], b[2], b[3]);
     let (vbox, pbox) = (rec.vehicle_bbox.map(as_box), rec.plate_bbox.map(as_box));
-    let save = |rec: &EventRecord, kind: &str, jpeg: anyhow::Result<Bytes>| {
-        let saved = jpeg.and_then(|j| state.store.save_evidence(&rec.camera_id, rec.ts_ms, &rec.id, kind, &j));
-        saved.inspect_err(|e| tracing::warn!(camera = %rec.camera_id, "{kind} picture not saved: {e:#}")).ok()
-    };
-    rec.full_image = save(rec, "full", pic.jpeg(img, q));
-    if cfg.save_plate_crop {
-        let (w, h) = (img.width as f32, img.height as f32);
-        if let Some(c) = pbox.and_then(|b| crop(&img.view(), &b.expand(0.15, 0.25, w, h))) {
-            rec.plate_image = save(rec, "plate", encode_jpeg(&c.view(), 92).map(Bytes::from));
-        }
-        if let Some(c) = vbox.and_then(|b| crop(&img.view(), &b)) {
-            rec.vehicle_image = save(rec, "vehicle", encode_jpeg(&c.view(), q).map(Bytes::from));
-        }
-    }
+    save_crops(state, rec, img, plate_shot);
+    // The two large pictures are compressed side by side.
+    let clean = cfg.save_annotated.then(|| img.clone());
+    let full = |i: &RgbImage| pic.jpeg(i, q);
+    let mut annotated = None;
     if cfg.save_annotated {
         let (w, h) = (img.width, img.height);
         let found = Finding {
@@ -751,9 +956,18 @@ fn save_pictures(state: &AppState, rec: &mut EventRecord, pic: &Picture, img: &m
             vehicle_confidence: None,
             color: rec.vehicle_color.clone(),
             vehicle_box: vbox.map(|b| pixels(&b, w, h)),
-            track_id: None,
+            track_id: rec.extra.get("track_id").and_then(Value::as_u64),
         };
         draw(img, &[found]);
-        rec.annotated_image = save(rec, "annotated", encode_jpeg(&img.view(), q).map(Bytes::from));
+        annotated = Some(&*img);
     }
+    let (full, annotated) = match (&clean, annotated) {
+        (Some(clean), Some(marked)) => std::thread::scope(|s| {
+            let marked = s.spawn(|| encode_jpeg(&marked.view(), q).map(Bytes::from));
+            (full(clean), Some(marked.join().unwrap_or_else(|_| Err(anyhow::anyhow!("encoder stopped")))))
+        }),
+        _ => (full(img), None),
+    };
+    rec.full_image = keep_picture(state, rec, "full", full);
+    rec.annotated_image = annotated.and_then(|a| keep_picture(state, rec, "annotated", a));
 }

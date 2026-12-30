@@ -63,6 +63,14 @@ impl Kinematics {
         Motion { dt_ms: self.elapsed(t), velocity: self.has_velocity.then_some((self.vx, self.vy)) }
     }
 
+    /// How far (in box diagonals) the object will have gone at time `t` if it drives on.
+    pub(crate) fn travel(&self, t: i64) -> f32 {
+        if !self.has_velocity {
+            return 0.0;
+        }
+        self.vx.hypot(self.vy) * self.elapsed(t).min(MAX_PREDICT_MS) as f32 / self.bbox.diagonal().max(1.0)
+    }
+
     /// Folds in an observation at time `t`. The velocity is measured over the real gap
     /// since the previous observation (however many frames were skipped), clamped to a
     /// plausible speed, and smoothed.

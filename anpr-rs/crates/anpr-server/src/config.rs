@@ -83,7 +83,7 @@ pub struct ModelsSection {
     /// Plate detector (stage 2 in `vehicle_first` mode).
     pub detector: String,
     /// Stage-1 vehicle detector for `detect.mode = "vehicle_first"` (and the vehicle list in
-    /// `full_frame`): the Indian 7-class model (`anpr_veh7_n.onnx`) or a COCO model.
+    /// `full_frame`): the Indian 7-class model (`vehicle_dfine_s.onnx`) or a COCO model.
     /// Empty: vehicles come from `detector` (+ `vehicle_typer`).
     pub vehicle_detector: String,
     /// Optional COCO typer for legacy 2-class (plate/vehicle) detectors.
@@ -102,8 +102,8 @@ pub struct ModelsSection {
 impl Default for ModelsSection {
     fn default() -> Self {
         Self {
-            detector: "models/plate_yolo11s.onnx".into(),
-            vehicle_detector: "models/anpr_veh7_n.onnx".into(),
+            detector: "models/plate_dfine_s.onnx".into(),
+            vehicle_detector: "models/vehicle_dfine_s.onnx".into(),
             vehicle_typer: String::new(),
             ocr: "models/plate_ocr_lite.onnx".into(),
             ocr_charset: String::new(),
@@ -137,6 +137,8 @@ pub struct DetectSection {
     /// confidence is at least `big_vehicle_conf` (fog / glare "whole picture" boxes). 1.0 = off.
     pub max_vehicle_area_frac: f32,
     pub big_vehicle_conf: f32,
+    /// A vehicle at least this sure is never removed as "only a person" (`person_detector`).
+    pub person_keep_conf: f32,
 }
 
 // Literal values (the deploy tests read them from this source); a unit test below keeps
@@ -146,7 +148,7 @@ impl Default for DetectSection {
         Self {
             plate_conf: 0.35,
             vehicle_conf: 0.40,
-            iou: 0.45,
+            iou: 0.60,
             mode: DetectMode::VehicleFirst,
             max_vehicle_crops: 18,
             min_vehicle_px: 40.0,
@@ -154,7 +156,8 @@ impl Default for DetectSection {
             crops_per_run: 9,
             max_crop_upscale: 3.0,
             max_vehicle_area_frac: 0.6,
-            big_vehicle_conf: 0.8,
+            big_vehicle_conf: 0.55,
+            person_keep_conf: 0.60,
         }
     }
 }
@@ -448,6 +451,8 @@ mod tests {
         assert_eq!(d.max_crop_upscale, a.max_crop_upscale);
         assert_eq!(d.max_vehicle_area_frac, a.max_vehicle_area_frac);
         assert_eq!(d.big_vehicle_conf, a.big_vehicle_conf);
+        assert_eq!(d.person_keep_conf, a.person_keep_conf);
+        assert_eq!(d.iou, a.nms_iou);
     }
 
     #[test]

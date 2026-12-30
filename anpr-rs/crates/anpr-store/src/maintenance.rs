@@ -618,6 +618,16 @@ fn keep_settings(db: &Path, restored: &Connection) -> anyhow::Result<()> {
     for (key, value, updated) in settings {
         tx.execute("INSERT INTO settings (key, value, updated_ms) VALUES (?1, ?2, ?3)", params![key, value, updated])?;
     }
+    // Vehicle numbers given out since the backup must not come again.
+    tx.execute_batch(schema::VEHICLE_NUMBERS)?;
+    let mut st = current.prepare("SELECT camera_id, last FROM vehicle_numbers")?;
+    let mut rows = st.query([])?;
+    while let Some(r) = rows.next()? {
+        tx.execute(
+            "INSERT INTO vehicle_numbers (camera_id, last) VALUES (?1, ?2) ON CONFLICT (camera_id) DO UPDATE SET last = MAX(last, excluded.last)",
+            params![r.get::<_, String>(0)?, r.get::<_, i64>(1)?],
+        )?;
+    }
     tx.commit()?;
     Ok(())
 }

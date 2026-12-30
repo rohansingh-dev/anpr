@@ -118,6 +118,6 @@ pub use anpr_plate::VoteResult;
 pub use geometry::{BBox, MAX_COORD, MIN_SIDE};
 pub use tracker::Tracker;
 pub use types::{
-    Direction, EmitReason, FrameAssoc, NO_TRACK, PlateDet, PlateRead, TrackSplit, TrackView, TrackerConfig,
+    Direction, EmitReason, FrameAssoc, NO_TRACK, PlateDet, PlateRead, SkipReason, TrackSplit, TrackView, TrackerConfig,
     TrackerStats, VehicleDet, VehicleEvent,
 };

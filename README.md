@@ -4,7 +4,7 @@
 
 A single binary, `anpr` (Rust + ONNX Runtime), that reads Indian number plates from
 IP cameras or uploaded images. It returns the plate text with the state and RTO, the
-vehicle type (car, motorcycle, auto-rickshaw, tempo, truck, bus, bicycle) and the
+vehicle type (car, motorcycle, auto-rickshaw, tempo, truck, bus, bicycle, other) and the
 vehicle colour. It serves a REST API, a live event stream, webhooks and an operator
 dashboard on any IP address or domain. The same binary runs on a GPU server, a plain
 CPU box or a Raspberry Pi 5. Only the model files and the config change.
@@ -119,7 +119,7 @@ for every unreadable real plate. A plate now has to pass every layer below:
    layer 5, none of 140 held-out non-plate boxes got a number; the old service gave
    97% of them one.
 5. **OCR acceptance:** valid Indian format, calibrated confidence ≥ 0.5, weakest
-   character ≥ 0.5. Only such a read gets the status `read`. Anything else is marked
+   character ≥ 0.65. Only such a read gets the status `read`. Anything else is marked
    `unreadable` or `uncertain`; `plate_text` still shows what an `uncertain` read looked
    like, so always check `read_status`.
 6. **Confirmation** (live): at least 2 agreeing reads from a plate that moved or sits
@@ -142,17 +142,17 @@ Wide road views remain the limit: about 7 of 10 plates are found there (Raspberr
 
 | File | What | Where it fits |
 |---|---|---|
-| `anpr_veh7_n.onnx` | stage 1, vehicles: car, motorcycle, auto-rickshaw, tempo, truck, bus, bicycle (640 px) | servers (CPU/GPU) |
-| `anpr_veh7_n_416.onnx` | the same at 416 px | Raspberry Pi / low-end CPU |
-| `plate_yolo11s.onnx` | stage 2, plates: searched inside the vehicles (whole frame in `full_frame` mode) | servers |
-| `plate_yolo11n.onnx` | nano plate detector | Raspberry Pi |
+| `vehicle_dfine_s.onnx` | stage 1, vehicles: car, motorcycle, auto-rickshaw, tempo, truck, bus, bicycle, other (640 px) | servers, GPU recommended |
+| `plate_dfine_s.onnx` | stage 2, plates: searched inside the vehicles (whole frame in `full_frame` mode) | servers, GPU recommended |
+| `person_dfine_s.onnx` | recognises people: removes "vehicles" that are only a person | servers |
+| `vehicle_color.onnx` | vehicle colour | everywhere |
+| `vehicle_dfine_n_416.onnx`, `plate_dfine_n.onnx` | the small versions of the first two (416 and 640 px) | Raspberry Pi, not tried on a real one yet |
 | `plate_verifier.onnx` | plate or not: average of two CNNs (0.36 M params each, ~1 ms) | everywhere |
-| `plate_ocr_lite.onnx` | fast OCR, 1.4 M params, ~4 ms/plate on CPU; gives no number on unreadable plates | default everywhere |
+| `plate_ocr_lite.onnx` | fast OCR, two small networks in one file; gives no number on unreadable plates | default everywhere |
 | `anpr_ocr_nrtr.onnx` | large PP-OCRv5 OCR, ~0.13 s/plate on GPU (DirectML) | GPU servers |
-| `vehicle_coco640.onnx` | COCO vehicle detector | alternative stage 1 (COCO types only) |
 
-Vehicle colour uses an HSV heuristic on the vehicle box, with plates masked out. A
-learned colour model can be plugged in through `models.color`.
+Without `models.color` the colour comes from a simple rule (HSV), which is much less accurate. Pictures without
+colour (infrared at night) always give `unknown`. Licences of all models: `LICENCES.md`.
 
 ## Repository layout
 
@@ -168,7 +168,7 @@ anpr-rs/              Rust workspace (production)
   tools/              end-to-end checks of a built server: e2e_check.py, company_api_check.py
 models/               ONNX models (+ .json of the verifier, with its threshold, and of the fast OCR)
 training/             Python: dataset building, detector/OCR/verifier training, export, evaluation
-  weights/            base weights that training starts from (yolo26n.pt, yolo26s.pt)
+  weights/            base weights that training starts from (yolo26n.pt, yolo26s.pt: AGPL-3.0, old detectors only)
   hardneg/            labels made for this project: field-camera photos, and plates / look-alikes on
                       road-camera frames (sorted by AI judges, see its README); the verifier's crop cache
 datasets/             training and test data (table below)
@@ -202,19 +202,22 @@ line if the project folder moves.
 | Step | Script |
 |---|---|
 | Typed detection data (plates + 7 types) | `training/build_typed_dataset.py`, `refine_typed_labels.py`, `fetch_uvh26.py`, `build_det_dataset.py`. The first one needs its old source sets, which are no longer here; `datasets/typed/` is complete without them |
-| Vehicle detector (stage 1) | `training/build_vehicle_dataset.py`, then `training/train_det8.py` with the "stage 1" options at the top of that file. It writes the result, also as a 416 px copy for the Pi, straight over the vehicle models in `models/`: keep a copy first |
+| Vehicle detector (stage 1) | `training/build_vehicle_dataset.py`, then `training/train_dfine.py` (setup and commands at the top of the file; it never writes to `models/`) |
 | False plates, recall and right numbers | `training/eval_false_plates.py` (runs `anpr detect --json` over image sets; the full test is in `datasets/plate_exam/`) |
-| Plate detectors (stage 2) | `training/build_plate_crops.py` (makes `datasets/plate_crops/`; the steps are at the top of the file), then `training/train_plate_crops.py` |
+| Plate detectors (stage 2) | `training/build_plate_crops.py` (makes `datasets/plate_crops/`; the steps are at the top of the file), then `training/train_dfine.py` |
+| Vehicle colour | `training/train_vehicle_color.py` (`label`, then `train`) |
+| Old detectors (Ultralytics, AGPL-3.0; not for new models) | `training/train_det8.py`, `training/train_plate_crops.py` |
 | Plate verifier | `training/train_plate_verifier.py --out DIR` (uses the labels in `training/hardneg/`; temporal field split) |
 | Fast OCR | `training/train_plate_ocr_lite.py --out DIR` (its training pictures: `ocr_plates.py`, `cut_characters.py`); `--compare old=A.onnx new=B.onnx` tests files on numbers that no version of the fast OCR was trained on |
 | Export / INT8 / evaluation | `training/export_models.py`, `optimize_onnx.py`, `eval_detector.py`, `eval_ocr.py` |
 
 ## Licences
 
-- **Ultralytics YOLO (detector training code and YOLO26 weights): AGPL-3.0.** A closed,
-  commercial deployment needs an Ultralytics enterprise licence, or a detector retrained
-  from an Apache-2.0 architecture (for example D-FINE or DEIM). The Rust runtime does
-  not depend on Ultralytics.
+The full list, with what is still open, is in `LICENCES.md`; changes per version are in `CHANGELOG.md`.
+
+- D-FINE (all detectors of the server version): Apache-2.0. The licence text is in `models/LICENSE-APACHE-2.0.txt`.
+- **The Raspberry Pi models were made with Ultralytics YOLO (AGPL-3.0): do not sell them in a closed product.** Some
+  training scripts still use Ultralytics to make labels. The Rust program does not depend on it.
 - UVH-26 (IISc Bengaluru) vehicle data: CC BY 4.0. Attribution is in
   `datasets/uvh26/ATTRIBUTION.txt`.
 - PaddleOCR / PP-OCR models: Apache-2.0. ONNX Runtime: MIT.

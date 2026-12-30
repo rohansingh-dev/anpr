@@ -1,0 +1,17 @@
+# NVIDIA version: use it on top of docker-compose.yml.
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+# The host needs the NVIDIA driver and the NVIDIA Container Toolkit (Docker Desktop on Windows has it).
+services:
+  anpr:
+    image: ${ANPR_GPU_IMAGE:-anpr:gpu}
+    build:
+      dockerfile: deploy/docker/Dockerfile.gpu
+    environment:
+      ANPR_ENGINE_DEVICE: ${ANPR_ENGINE_DEVICE:-cuda}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu, video]

@@ -102,11 +102,12 @@ def number(r: random.Random) -> list:
         return [f"{r.randint(20, 26)}", "BH", digits(4), letters(r.randint(1, 2))]
     if k < .16:
         return [st, dist, "TC", digits(r.randint(2, 4))]
-    if k < .20:
-        return ["DL", str(r.randint(1, 16)), r.choice("CSRLP") + letters(r.randint(1, 2)), digits(4)]
-    if k < .24:
+    if k < .24:  # Delhi: the first letter is the kind of vehicle; G (goods) came out as 6 while only C, S, R, L and P were practised
+        kind = r.choice("CSRLP") if r.random() < .4 else r.choice("ZVTGGGMEKNYFAHWBQ")
+        return ["DL", str(r.randint(1, 16) if r.random() < .5 else 1), kind + letters(r.choices((0, 1, 2), (.1, .5, .4))[0]), digits(4)]
+    if k < .28:
         return [st, str(r.randint(1, 9)), letters(r.randint(1, 2)), digits(4)]
-    if k < .26:
+    if k < .30:
         return [st, dist, digits(4)]
     no = digits(4) if r.random() < .92 else str(r.randint(1, 999))
     return [st, dist, letters(r.choices((1, 2, 3), (.2, .72, .08))[0]), no]
@@ -403,6 +404,12 @@ def camera(r, im, box, chars, tilt=1.0, small=.6):
     if r.random() < .13:  # a reflection washes out a letter or two
         g = [np.exp(-((np.arange(n, dtype=np.float32) - r.uniform(.12, .88) * n) / (r.uniform(.05, .16) * w)) ** 2 / 2) for n in (h, w)]
         y += (np.float32(r.uniform(190, 250)) - y) * (np.outer(*g) * r.uniform(.35, .85))[..., None].astype(np.float32)
+    if r.random() < .10:  # the light of the vehicle itself bleaches the upper or lower part, the letters nearly go under
+        edge, soft = r.uniform(.15, .6) * h, r.uniform(.04, .22) * h
+        a = 1 / (1 + np.exp((np.arange(h, dtype=np.float32) - edge) / max(soft, .5)))
+        a = (a if r.random() < .85 else a[::-1]) * r.uniform(.5, .97)
+        side = np.exp(-((np.arange(w, dtype=np.float32) - r.uniform(.1, .9) * w) / (r.uniform(.25, 1.2) * w)) ** 2 / 2)
+        y += (np.float32(r.uniform(215, 255)) - y) * np.outer(a, side)[..., None].astype(np.float32)
     if r.random() < .5:
         y *= np.float32([r.uniform(.86, 1.14) for _ in range(3)])
     if r.random() < .2:
@@ -474,7 +481,8 @@ class Maker:
         high = np.array([d["box"][2] - d["box"][0] < 2.4 * (d["box"][3] - d["box"][1]) for d in plates])
         if high.any() and not high.all():
             w[high] *= min(2.5, max(1.0, w[~high].sum() / w[high].sum()))
-        cum = np.cumsum(np.minimum(w, 4 * w.mean()))
+        w = np.minimum(w, 4 * w.mean()) * [2 if d["src"] == "own-hard" else 1 for d in plates]  # what the reader failed on
+        cum = np.cumsum(w)
         return cum / cum[-1]
 
     def picture(self, d):

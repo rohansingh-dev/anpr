@@ -122,6 +122,7 @@ fn analyzer_config(cfg: &Config, base: &Path) -> AnalyzerConfig {
         person_detector: cfg.resolve(base, &cfg.models.person_detector),
         max_vehicle_area_frac: cfg.detect.max_vehicle_area_frac.clamp(0.05, 1.0),
         big_vehicle_conf: cfg.detect.big_vehicle_conf.clamp(0.0, 1.0),
+        person_keep_conf: cfg.detect.person_keep_conf.clamp(0.0, 1.0),
     }
 }
 
@@ -266,6 +267,11 @@ fn serve(cfg: Config, base: PathBuf) -> Result<()> {
     // Values changed in the dashboard win over the file.
     let settings = Settings::load(&cfg, &store)?;
     store.set_retention(settings.retention_days, settings.max_evidence_gb)?;
+    match store.finish_events_in_view() {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("{n} vehicles were in view when the server stopped; their events are finished"),
+        Err(e) => tracing::error!("events of vehicles in view at the last stop stay open: {e:#}"),
+    }
     let directory = Directory::load(store.clone())?;
     let webhooks = WebhookDispatcher::new(store.clone(), cfg.webhooks.clone());
     for m in directory.all() {

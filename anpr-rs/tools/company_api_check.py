@@ -99,8 +99,8 @@ api_keys = ["{self.key}"]
 [engine]
 device = "cpu"
 [models]
-detector = "{m('plate_yolo11s.onnx')}"
-vehicle_detector = "{m('anpr_veh7_n.onnx')}"
+detector = "{m('plate_dfine_s.onnx')}"
+vehicle_detector = "{m('vehicle_dfine_s.onnx')}"
 vehicle_typer = ""
 ocr = "{m('plate_ocr_lite.onnx')}"
 verifier = "{m('plate_verifier.onnx')}"

@@ -706,3 +706,26 @@ fn retention_can_be_changed_while_running() {
     assert_eq!((&report["events_deleted"], &report["size_cap"]["files_deleted"]), (&json!(0), &json!(1)));
     assert_eq!(events(&store), ["d1", "d5"]);
 }
+
+/// Vehicle numbers go on after a restart, after clean-up and after an older backup is restored.
+#[test]
+fn vehicle_numbers_never_start_again() {
+    let dir = TempDir::new("vehicle-numbers");
+    let cfg = config(&dir, 30, 0.0);
+    let numbered = |store: &Store, id: &str, n: u64| {
+        store.insert_event(&mut EventRecord { extra: json!({"track_id": n}), ..event(id, now_ms()) }).unwrap();
+    };
+    let store = Store::open(cfg.clone()).unwrap();
+    assert_eq!(store.next_vehicle_number("gate").unwrap(), 1);
+    numbered(&store, "a", 5);
+    let backup = store.backup_create(false).unwrap();
+    numbered(&store, "b", 9);
+    numbered(&store, "c", 8);
+    assert_eq!(store.next_vehicle_number("gate").unwrap(), 10);
+    assert_eq!(store.next_vehicle_number("other").unwrap(), 1);
+    store.restore_schedule(&backup.name).unwrap();
+    drop(store);
+    let store = Store::open(cfg).unwrap();
+    assert_eq!(events(&store), ["a"]);
+    assert_eq!(store.next_vehicle_number("gate").unwrap(), 10);
+}

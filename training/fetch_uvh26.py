@@ -12,6 +12,9 @@ mapped to our classes (index 0 = plate is filled later by pseudo-labelling):
   Three-wheeler -> auto_rickshaw           LCV -> tempo        Truck -> truck
   Bus/Mini-bus/Tempo-traveller -> bus      Bicycle -> bicycle  Others -> dropped
 
+With --only Others: just the pictures that show such a vehicle, all of them, into datasets/uvh26_other, labelled `other`
+(look through them: some are tractors).
+
 Usage: python training/fetch_uvh26.py --train 8000 --val 800 [--workers 12]
 """
 from __future__ import annotations
@@ -20,6 +23,7 @@ import argparse
 import io
 import json
 import random
+import re
 import sys
 import threading
 import time
@@ -64,34 +68,48 @@ def load_ann(split: str) -> dict:
     return json.loads(p.read_text())
 
 
-def index_files(split: str) -> dict[str, str]:
-    """file_name -> repo path (images are sharded into data/NNN/ folders)."""
-    cache = OUT / f"files_{split}.json"
+def listing(url: str) -> list[dict]:
+    """All entries of a repo folder; the API gives 1000 per page and links the next page."""
+    out = []
+    while url:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "dataset-fetch/1.0"}), timeout=60) as r:
+            out += json.load(r)
+            m = re.search(r'<([^>]+)>;\s*rel="next"', r.headers.get("Link") or "")
+        url = m.group(1) if m else ""
+    return out
+
+
+def index_files(split: str, every: bool) -> dict[str, str]:
+    """file_name -> repo path (images are sharded into data/NNN/ folders). files_<split>.json holds only the first 1000 of
+    each folder; the --train/--val subset was drawn from it and stays as it was. `every` lists all pictures."""
+    cache = OUT / (f"files_all_{split}.json" if every else f"files_{split}.json")
     if cache.exists():
         return json.loads(cache.read_text())
-    api = f"https://huggingface.co/api/datasets/iisc-aim/UVH-26/tree/main/UVH-26-{split}/data"
-    dirs = [d["path"] for d in json.loads(fetch(api)) if d["type"] == "directory"]
-    out = {}
-    for d in dirs:
-        for f in json.loads(fetch(f"https://huggingface.co/api/datasets/iisc-aim/UVH-26/tree/main/{d}")):
-            if f["type"] == "file":
-                out[Path(f["path"]).name] = f["path"]
+    api = "https://huggingface.co/api/datasets/iisc-aim/UVH-26/tree/main/"
+    dirs = [d["path"] for d in listing(f"{api}UVH-26-{split}/data") if d["type"] == "directory"]
+    out = {Path(f["path"]).name: f["path"] for d in dirs for f in listing(api + d) if f["type"] == "file"}
     cache.write_text(json.dumps(out))
     return out
 
 
-def run_split(split: str, n: int, workers: int, seed: int):
+def run_split(split: str, n: int, workers: int, seed: int, only: str = ""):
     ann = load_ann(split)
-    files = index_files(split)
+    files = index_files(split, bool(only))
     cats = {c["id"]: c["name"] for c in ann["categories"]}
     by_img: dict[int, list] = {}
     for a in ann["annotations"]:
         by_img.setdefault(a["image_id"], []).append(a)
     imgs = [im for im in ann["images"] if im["file_name"] in files and im["id"] in by_img]
+    if only:
+        imgs = [im for im in imgs if any(cats[a["category_id"]] == only for a in by_img[im["id"]])
+                and (only == "Others" or all(cats[a["category_id"]] != "Others" for a in by_img[im["id"]]))]  # those are checked by eye
     random.Random(seed).shuffle(imgs)
     imgs = imgs[:n]
     sub = "train" if split == "Train" else "val"
-    idir, ldir = OUT / "images" / sub, OUT / "labels" / sub
+    out, classes, to_ours = OUT, CLASSES, UVH_TO_OURS
+    if only:
+        out, classes, to_ours = OUT.with_name(f"uvh26_{only.lower().rstrip('s')}"), CLASSES + ["tractor", "other"], UVH_TO_OURS | {"Others": "other"}
+    idir, ldir = out / "images" / sub, out / "labels" / sub
     idir.mkdir(parents=True, exist_ok=True)
     ldir.mkdir(parents=True, exist_ok=True)
     done, failed, lock = [0], [0], threading.Lock()
@@ -109,7 +127,7 @@ def run_split(split: str, n: int, workers: int, seed: int):
         H, W = img.shape[:2]
         rows = []
         for a in by_img[im["id"]]:
-            ours = UVH_TO_OURS.get(cats[a["category_id"]])
+            ours = to_ours.get(cats[a["category_id"]])
             if ours is None:
                 continue
             x, y, w, h = a["bbox"]
@@ -117,7 +135,7 @@ def run_split(split: str, n: int, workers: int, seed: int):
             x2, y2 = min(float(W), x + w), min(float(H), y + h)
             if x2 - x1 < 4 or y2 - y1 < 4:
                 continue
-            rows.append(f"{CLASSES.index(ours)} {(x1 + x2) / 2 / W:.6f} {(y1 + y2) / 2 / H:.6f} "
+            rows.append(f"{classes.index(ours)} {(x1 + x2) / 2 / W:.6f} {(y1 + y2) / 2 / H:.6f} "
                         f"{(x2 - x1) / W:.6f} {(y2 - y1) / H:.6f}")
         ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 92])
         if not ok:
@@ -150,14 +168,15 @@ def main():
     ap.add_argument("--val", type=int, default=800)
     ap.add_argument("--workers", type=int, default=12)
     ap.add_argument("--seed", type=int, default=26)
+    ap.add_argument("--only", default="", help="a UVH-26 class, e.g. Others: every picture that shows it")
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "ATTRIBUTION.txt").write_text(
         "UVH-26 dataset, AIM@IISc (Indian Institute of Science), CC BY 4.0.\n"
         "https://huggingface.co/datasets/iisc-aim/UVH-26\n"
         "Subset re-encoded to JPEG q92 and labels remapped to ANPR vehicle classes.\n")
-    run_split("Val", a.val, a.workers, a.seed)
-    run_split("Train", a.train, a.workers, a.seed)
+    run_split("Val", a.val, a.workers, a.seed, a.only)
+    run_split("Train", a.train, a.workers, a.seed, a.only)
 
 
 if __name__ == "__main__":

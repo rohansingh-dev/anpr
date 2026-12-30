@@ -305,10 +305,17 @@ fn push_input(
     args.push(input.target.clone());
 }
 
+/// Some cameras' clocks skip ahead: once by hours after connecting, or by most of a second
+/// every second. The `fps` filter would fill the skips with copies, which push real pictures
+/// out of the queue and make vehicles stand still and then jump. So a step of more than 0.2 s
+/// counts only as far as that much real time has passed. Small steps always count: some
+/// streams deliver seconds of video at once.
+const STEADY_CLOCK: &str = "setpts='if(isnan(PREV_OUTPTS),0,PREV_OUTPTS+if(lte(PTS-PREV_INPTS,0.2/TB),max(PTS-PREV_INPTS,0),clip(PTS-PREV_INPTS,0,max(0,(time(0)-RTCSTART/1000000+0.2)/TB-PREV_OUTPTS))))',";
+
 /// Command line of a streaming session:
 /// `-hide_banner -loglevel error -nostdin -nostats [-rtsp_transport T] [-hwaccel X | -c:v D]
 /// [-fflags nobuffer -flags low_delay | -thread_type slice -re] [-stream_loop -1] [extra] -i URL -an -sn -dn
-/// -vf fps=F,scale=W:H -pix_fmt rgb24 -f rawvideo pipe:1`.
+/// -vf [steady clock,]fps=F,scale=W:H -pix_fmt rgb24 -f rawvideo pipe:1`.
 ///
 /// `scale` is always present so the byte layout is guaranteed even if the source changes
 /// resolution mid-stream (ffmpeg rescales instead of desynchronising the raw pipe).
@@ -325,7 +332,8 @@ pub(crate) fn stream_args(
     push_all(&mut args, &["-hide_banner", "-loglevel", "error", "-nostdin", "-nostats"]);
     push_input(&mut args, cfg, input, transport, hwaccel, decoder, true);
     push_all(&mut args, &["-an", "-sn", "-dn", "-vf"]);
-    args.push(format!("fps={},scale={width}:{height}", format_rate(cfg.fps)));
+    let steady = if input.live { STEADY_CLOCK } else { "" };
+    args.push(format!("{steady}fps={},scale={width}:{height}", format_rate(cfg.fps)));
     push_all(&mut args, &["-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]);
     args
 }
@@ -802,7 +810,7 @@ mod tests {
         assert_eq!(value_of(&args, "-fflags"), Some("nobuffer"));
         assert_eq!(value_of(&args, "-flags"), Some("low_delay"));
         assert_eq!(value_of(&args, "-i"), Some("rtsp://admin:pw@10.0.0.2:554/Streaming/Channels/101"));
-        assert_eq!(value_of(&args, "-vf"), Some("fps=6,scale=1280:720"));
+        assert_eq!(value_of(&args, "-vf"), Some(format!("{STEADY_CLOCK}fps=6,scale=1280:720").as_str()));
         assert_eq!(value_of(&args, "-pix_fmt"), Some("rgb24"));
         assert_eq!(value_of(&args, "-f"), Some("rawvideo"));
         assert_eq!(args.last().map(String::as_str), Some("pipe:1"));

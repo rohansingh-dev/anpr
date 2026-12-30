@@ -15,7 +15,7 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::color::{ColorClassifier, VehicleColor, dominant_color};
+use crate::color::{ColorClassifier, VehicleColor, dominant_color, has_colour};
 use crate::detector::{Detector, grouped_nms_indexed, is_plate_class, plan_regions};
 use crate::engine::EngineOptions;
 use crate::gate::{self, GateConfig, MotionMap, ReadStatus, Reject, StaticZoneConfig, StaticZones};
@@ -87,6 +87,9 @@ pub struct AnalyzerConfig {
     /// make detectors return the whole picture as one "vehicle". 1.0 = off.
     pub max_vehicle_area_frac: f32,
     pub big_vehicle_conf: f32,
+    /// A vehicle the vehicle detector is at least this sure of is never removed as "only a
+    /// person": the COCO model often misses the motorcycle under a rider. 1.0 = always check.
+    pub person_keep_conf: f32,
 }
 
 impl Default for AnalyzerConfig {
@@ -102,7 +105,7 @@ impl Default for AnalyzerConfig {
             color_model: None,
             plate_conf: 0.35,
             vehicle_conf: 0.40,
-            nms_iou: 0.45,
+            nms_iou: 0.60,
             detect_mode: DetectMode::VehicleFirst,
             max_vehicle_crops: 18,
             min_vehicle_px: 40.0,
@@ -111,10 +114,15 @@ impl Default for AnalyzerConfig {
             max_crop_upscale: 3.0,
             person_detector: None,
             max_vehicle_area_frac: 0.6,
-            big_vehicle_conf: 0.8,
+            big_vehicle_conf: 0.55,
+            person_keep_conf: 0.60,
         }
     }
 }
+
+/// A plate that stands still is kept when it sits on a vehicle and the verifier is at least
+/// this sure: a stopped or parked vehicle, not a crack or a sign.
+const STILL_PLATE_VERIFIER: f32 = 0.90;
 
 /// How long a seen person is remembered (`SiteState::people`).
 const PERSON_MEMORY_MS: i64 = 2500;
@@ -307,7 +315,13 @@ pub fn heuristic_vehicle_type(b: &BBox) -> &'static str {
 }
 
 fn plate_valid(text: &str) -> bool {
-    anpr_plate::is_valid(&anpr_plate::format_correct(text).0)
+    possible_plate(&anpr_plate::format_correct(text).0)
+}
+
+/// A valid plate that can exist. The loose rule for old plates takes any state code with four
+/// digits at the end; none ever began with five letters: `DLJSCQ0438` is a misread `DL3SCQ0438`.
+fn possible_plate(text: &str) -> bool {
+    anpr_plate::is_valid(text) && !(text.len() > 4 && text.bytes().take(5).all(|c| c.is_ascii_uppercase()))
 }
 
 impl Analyzer {
@@ -633,41 +647,39 @@ impl Analyzer {
                 (vehicles, merged.into_iter().map(|(o, d)| (o.checked_sub(1), d)).collect())
             }
         };
-        // vehicle link: tightest vehicle whose grown box contains the plate centre; failing
-        // that, the vehicle whose crop found it
+        // The crop a plate was found in says nothing: it shows the neighbours too.
+        let boxes: Vec<BBox> = vehicles.iter().map(|v| v.bbox).collect();
         let mut plates: Vec<PlateObs> = plate_dets
             .iter()
-            .map(|(owner, d)| {
-                let link = vehicles
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, v)| d.bbox.center_inside(&v.bbox, link_m))
-                    .min_by(|a, b| a.1.bbox.area().total_cmp(&b.1.bbox.area()))
-                    .map(|(i, _)| i)
-                    .or(*owner);
+            .map(|(_, d)| {
+                let link = vehicle_of_plate(&d.bbox, &boxes);
                 PlateObs { bbox: d.bbox, conf: d.conf, verifier: None, reject: gate::check_geometry(&d.bbox, gate), vehicle: link, quality: 0.0, motion: None }
             })
             .collect();
         let detect_ms = t0.elapsed().as_secs_f32() * 1000.0;
         let plate_ms = if mode == DetectMode::VehicleFirst { (detect_ms - vehicle_ms).max(0.0) } else { 0.0 };
 
+        // Plates that stand still but sit on a vehicle: the verifier decides below.
+        let mut still: Vec<Option<Reject>> = vec![None; plates.len()];
+        let can_verify = gate.use_verifier && self.verifier.is_some();
         if let Some((site, ts_ms)) = site {
             site.motion.update(frame);
             let boxes: Vec<BBox> = plates.iter().map(|p| p.bbox).collect();
             let statics = if gate.static_zones { site.zones.observe(ts_ms, &boxes) } else { vec![false; boxes.len()] };
-            for (p, is_static) in plates.iter_mut().zip(statics) {
+            for ((p, is_static), still) in plates.iter_mut().zip(statics).zip(still.iter_mut()) {
                 if p.reject.is_some() {
                     continue;
                 }
+                let on_vehicle = can_verify && p.vehicle.is_some();
                 if is_static {
-                    p.reject = Some(Reject::StaticZone);
+                    *(if on_vehicle { &mut *still } else { &mut p.reject }) = Some(Reject::StaticZone);
                     continue;
                 }
                 if gate.min_motion > 0.0 && site.motion.warmed_up() {
                     let m = site.motion.activity(&p.bbox);
                     p.motion = Some(m);
                     if m < gate.min_motion {
-                        p.reject = Some(Reject::NoMotion);
+                        *(if on_vehicle { &mut *still } else { &mut p.reject }) = Some(Reject::NoMotion);
                     }
                 }
             }
@@ -684,6 +696,8 @@ impl Analyzer {
                     plates[i].verifier = Some(s);
                     if s < thr {
                         plates[i].reject = Some(Reject::NotAPlate);
+                    } else if s < STILL_PLATE_VERIFIER {
+                        plates[i].reject = still[i];
                     }
                 }
             }
@@ -738,6 +752,9 @@ impl Analyzer {
         }
         let machines: Vec<&Detection> = coco.iter().filter(|d| d.label != "person").collect();
         vehicles.retain(|v| {
+            if v.conf >= self.cfg.person_keep_conf {
+                return true;
+            }
             let is_person = people.iter().any(|p| overlap_of_smaller(&v.bbox, &p.bbox) >= 0.6 && v.bbox.iou(&p.bbox) >= 0.4)
                 // most of the box is where a person just was (a car next to a person is not)
                 || recent.iter().any(|p| {
@@ -802,7 +819,7 @@ impl Analyzer {
             }));
         }
         let (corr, _) = anpr_plate::format_correct(&raw);
-        let valid = anpr_plate::is_valid(&corr);
+        let valid = possible_plate(&corr);
         let text = if valid { corr } else { raw.clone() };
         let status = gate::accept_read(valid, r.conf, r.min_char_prob, text.len(), gate);
         let info = anpr_plate::parse(&text);
@@ -810,6 +827,9 @@ impl Analyzer {
     }
 
     pub fn color(&self, frame: &Frame<'_>, vehicle: &BBox, plates: &[BBox]) -> VehicleColor {
+        if !has_colour(frame) {
+            return VehicleColor::unknown();
+        }
         if let Some(c) = &self.color {
             match c.classify(frame, vehicle) {
                 Ok(v) => return v,
@@ -995,4 +1015,51 @@ pub fn draw_scene(frame: &Frame<'_>, scene: &Scene) -> crate::types::RgbImage {
         }
     }
     img
+}
+
+/// Part of a vehicle's height, from the top, where its own plate is not expected.
+const NO_PLATE_ABOVE: f32 = 0.35;
+
+/// The vehicle a plate belongs to: one whose box contains its centre. A plate even slightly
+/// outside a box is that of a neighbour. Of several, one that has the plate at a usual height
+/// goes first (behind the head of a rider is the plate of the car behind), then the smallest.
+fn vehicle_of_plate(plate: &BBox, vehicles: &[BBox]) -> Option<usize> {
+    let (_, cy) = plate.center();
+    let key = |v: &BBox| (cy < v.y1 + NO_PLATE_ABOVE * v.h(), v.area());
+    vehicles
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| plate.center_inside(v, 0.0))
+        .min_by(|a, b| {
+            let (a, b) = (key(a.1), key(b.1));
+            a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+        })
+        .map(|(i, _)| i)
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::{BBox, plate_valid, vehicle_of_plate};
+
+    #[test]
+    fn a_misread_with_five_letters_in_front_is_no_plate() {
+        assert!(!plate_valid("DLJSCQ0438"));
+        for t in ["DL3SCQ0438", "DLY4321", "MHA1234", "KA1234", "25BH9152B", "DL1RZ5714"] {
+            assert!(plate_valid(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn a_plate_belongs_to_the_vehicle_around_it() {
+        // two rickshaws side by side, as recorded: the plate is 4% right of the left one
+        let left = BBox::new(1004.8, 98.9, 1814.7, 793.9);
+        let right = BBox::new(1740.0, 440.0, 2600.0, 1350.0);
+        let plate = BBox::new(1848.1, 728.2, 1920.1, 784.9);
+        assert_eq!(vehicle_of_plate(&plate, &[left, right]), Some(1));
+        assert_eq!(vehicle_of_plate(&plate, &[left]), None, "its own vehicle was not seen");
+        // a scooter in front of a car: the plate at the rider's head is the car's
+        let (car, scooter) = (BBox::new(100.0, 100.0, 700.0, 600.0), BBox::new(300.0, 350.0, 480.0, 800.0));
+        assert_eq!(vehicle_of_plate(&BBox::new(350.0, 420.0, 430.0, 445.0), &[car, scooter]), Some(0));
+        assert_eq!(vehicle_of_plate(&BBox::new(350.0, 570.0, 430.0, 595.0), &[car, scooter]), Some(1));
+    }
 }

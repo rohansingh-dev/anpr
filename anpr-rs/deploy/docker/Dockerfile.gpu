@@ -1,0 +1,77 @@
+# syntax=docker/dockerfile:1.7
+#
+# The ANPR module for an NVIDIA graphics card (CUDA). The module's own Dockerfile makes the CPU version.
+# Build (from anpr-rs/):
+#   docker build -f deploy/docker/Dockerfile.gpu -t anpr:gpu .
+# Run: docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d   (in deploy/docker)
+# Part of the module since 1.1.0.
+#
+# Same source code and same models. Different are only the build features, Microsoft's ONNX Runtime for
+# CUDA 12 (it has kernels for the RTX 50 series) and NVIDIA's own CUDA libraries from PyPI. Every
+# download is pinned to its SHA-256. The graphics driver comes from Windows, not from this image.
+# When the card cannot be used, the module says so in its log and goes on with the CPU.
+
+FROM rust:1-trixie AS builder
+WORKDIR /src
+COPY . .
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/src/target,id=anpr-target-gpu \
+    set -eux; \
+    cargo build --release --locked -p anpr-server --features cuda,load-dynamic; \
+    install -D -m 0755 target/release/anpr /out/anpr
+
+FROM python:3.13-slim-trixie AS libs
+ADD --checksum=sha256:57cd51f677eca19a269cdba31b0c16c15d73a8feea41f170aa8b750447ab1f70 \
+    https://github.com/microsoft/onnxruntime/releases/download/v1.31.1/onnxruntime-linux-x64-gpu_cuda12-1.31.1.tgz /tmp/ort.tgz
+RUN set -eux; \
+    mkdir -p /out/lib /tmp/ort; \
+    tar -xzf /tmp/ort.tgz -C /tmp/ort --no-same-owner --strip-components=1; \
+    cp -a /tmp/ort/lib/libonnxruntime.so* /tmp/ort/lib/libonnxruntime_providers_shared.so \
+          /tmp/ort/lib/libonnxruntime_providers_cuda.so /out/lib/; \
+    rm -rf /tmp/ort /tmp/ort.tgz
+RUN set -eux; \
+    printf '%s\n' \
+        'nvidia-cublas-cu12==12.9.3.13 --hash=sha256:d7d51055f161b317c7105ddaae90e71eda059026074ffef93cf7cde2886bfe72' \
+        'nvidia-cuda-nvrtc-cu12==12.9.86 --hash=sha256:210cf05005a447e29214e9ce50851e83fc5f4358df8b453155d5e1918094dcb4' \
+        'nvidia-cuda-runtime-cu12==12.9.79 --hash=sha256:25bba2dfb01d48a9b59ca474a1ac43c6ebf7011f1b0b8cc44f54eb6ac48a96c3' \
+        'nvidia-cudnn-cu12==9.29.0.40 --hash=sha256:d9b9184290e7f9997bcd7ccaef4e992f7f736e0717755bbd6002afac611e97aa' \
+        'nvidia-curand-cu12==10.3.10.19 --hash=sha256:49b274db4780d421bd2ccd362e1415c13887c53c214f0d4b761752b8f9f6aa1e' \
+        > /tmp/req.txt; \
+    pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: --target /tmp/nv -r /tmp/req.txt; \
+    mkdir -p /out/cuda; \
+    find /tmp/nv/nvidia -name '*.so*' ! -name 'libnvblas*' -exec mv -t /out/cuda {} +; \
+    rm -rf /tmp/nv
+
+FROM debian:trixie-slim
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ffmpeg ca-certificates curl tini sqlite3; \
+    rm -rf /var/lib/apt/lists/*; \
+    groupadd --system --gid 10001 anpr; \
+    useradd --system --uid 10001 --gid anpr --home-dir /data --no-create-home --shell /usr/sbin/nologin anpr; \
+    install -d -m 0750 -o anpr -g anpr /data; \
+    install -d -m 0755 /models /etc/anpr
+COPY --from=libs /out/cuda/ /opt/anpr/cuda/
+COPY --from=libs /out/lib/ /opt/anpr/lib/
+COPY --from=builder /out/anpr /usr/local/bin/anpr
+COPY deploy/docker/anpr.toml /etc/anpr/anpr.toml
+# /usr/lib/wsl/lib: where Docker Desktop on Windows puts the driver's libcuda.so.1
+# NVIDIA_DRIVER_CAPABILITIES: "video" is what ffmpeg needs to decode on the card (camera setting hwaccel = "cuda")
+ENV ANPR_LOG=info \
+    ANPR_ENGINE_DEVICE=cuda \
+    NVIDIA_VISIBLE_DEVICES=all \
+    NVIDIA_DRIVER_CAPABILITIES=compute,video,utility \
+    NO_COLOR=1 \
+    ORT_DYLIB_PATH=/opt/anpr/lib/libonnxruntime.so \
+    LD_LIBRARY_PATH=/opt/anpr/lib:/opt/anpr/cuda:/usr/lib/wsl/lib
+RUN /usr/local/bin/anpr --version
+USER anpr:anpr
+WORKDIR /data
+VOLUME ["/data", "/models"]
+EXPOSE 8090
+HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
+    CMD curl -fsS --max-time 4 "http://127.0.0.1:${ANPR_SERVER_PORT:-8090}/v1/health" > /dev/null || exit 1
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/anpr"]
+CMD ["serve", "-c", "/etc/anpr/anpr.toml"]

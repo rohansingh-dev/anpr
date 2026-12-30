@@ -1,7 +1,7 @@
 //! One vehicle in one picture, the way the API reports it: the same small object in
 //! `/v1/detect` and `/v1/live`.
 
-use anpr_core::imageops::annotate;
+use anpr_core::imageops::{annotate, annotate_below};
 use anpr_core::scene::{BoxDict, ScenePlate, SceneVehicle};
 use anpr_core::{BBox, ReadStatus, RgbImage, Scene};
 use serde::Serialize;
@@ -80,27 +80,38 @@ pub fn from_scene(scene: &Scene) -> Vec<Finding> {
     out
 }
 
-/// Draws the boxes: vehicles orange, plates green when they can be used, else yellow.
+/// The number as shown on a label: a `?` marks one that is not sure.
+fn shown(f: &Finding) -> Option<String> {
+    let sure = matches!(f.status, "confirmed" | "read");
+    f.plate.as_ref().map(|t| if sure { t.clone() } else { format!("{t}?") })
+}
+
+/// `#12 CAR`, and `#12 HR55BG2169` on its plate: the same number is the same vehicle. While
+/// the plate box is not seen, the vehicle's label carries the number.
+fn labels(f: &Finding) -> (String, String) {
+    let id = f.track_id.map(|t| format!("#{t} ")).unwrap_or_default();
+    let color = f.color.as_ref().map(|c| format!("{c} ")).unwrap_or_default();
+    let mut vehicle = format!("{id}{color}{}", f.vehicle).replace('_', " ").to_uppercase();
+    let number = shown(f);
+    if let (None, Some(n)) = (&f.plate_box, &number) {
+        vehicle = format!("{vehicle} {n}");
+    }
+    (vehicle, format!("{id}{}", number.unwrap_or_else(|| "PLATE".into())))
+}
+
+/// Draws the boxes: vehicles orange with the label above, plates green when they can be
+/// used, else yellow, with the label below (so it does not cover a vehicle's label).
 pub fn draw(img: &mut RgbImage, findings: &[Finding]) {
     let bbox = |b: &[i32; 4]| BBox::new(b[0] as f32, b[1] as f32, b[2] as f32, b[3] as f32);
     for f in findings {
         if let Some(b) = &f.vehicle_box {
-            let label = match &f.color {
-                Some(c) => format!("{c} {}", f.vehicle),
-                None => f.vehicle.clone(),
-            };
-            annotate(img, &bbox(b), &label.replace('_', " ").to_uppercase(), [255, 170, 0]);
+            annotate(img, &bbox(b), &labels(f).0, [255, 170, 0]);
         }
     }
     for f in findings {
         if let Some(b) = &f.plate_box {
             let sure = matches!(f.status, "confirmed" | "read");
-            let label = match &f.plate {
-                Some(t) if sure => t.clone(),
-                Some(t) => format!("{t}?"),
-                None => "PLATE".into(),
-            };
-            annotate(img, &bbox(b), &label, if sure { [0, 220, 0] } else { [255, 210, 0] });
+            annotate_below(img, &bbox(b), &labels(f).1, if sure { [0, 220, 0] } else { [255, 210, 0] });
         }
     }
 }
@@ -112,6 +123,30 @@ mod tests {
     #[test]
     fn boxes_are_whole_pixels_inside_the_picture() {
         assert_eq!(pixels(&BBox::new(-3.2, 10.4, 99.7, 250.0), 100, 200), [0, 10, 100, 200]);
+    }
+
+    #[test]
+    fn vehicle_and_plate_share_the_track_number() {
+        let mut f = Finding {
+            plate: Some("HR55BG2169".into()),
+            status: "confirmed",
+            confidence: None,
+            state: None,
+            state_name: None,
+            plate_box: Some([1, 2, 3, 4]),
+            vehicle: "auto_rickshaw".into(),
+            vehicle_confidence: None,
+            color: Some("green".into()),
+            vehicle_box: Some([0, 0, 9, 9]),
+            track_id: Some(12),
+        };
+        assert_eq!(labels(&f), ("#12 GREEN AUTO RICKSHAW".into(), "#12 HR55BG2169".into()));
+        (f.plate_box, f.status) = (None, "reading");
+        assert_eq!(labels(&f).0, "#12 GREEN AUTO RICKSHAW HR55BG2169?");
+        f.plate_box = Some([1, 2, 3, 4]);
+        assert_eq!(labels(&f), ("#12 GREEN AUTO RICKSHAW".into(), "#12 HR55BG2169?".into()));
+        (f.plate, f.track_id) = (None, None);
+        assert_eq!(labels(&f), ("GREEN AUTO RICKSHAW".into(), "PLATE".into()));
     }
 
     #[test]

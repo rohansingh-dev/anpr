@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use anpr_track::{
-    BBox, Direction, EmitReason, FrameAssoc, NO_TRACK, PlateDet, PlateRead, TrackSplit, Tracker, TrackerConfig,
+    BBox, Direction, EmitReason, FrameAssoc, NO_TRACK, PlateDet, PlateRead, SkipReason, TrackSplit, Tracker, TrackerConfig,
     VehicleDet, VehicleEvent,
 };
 
@@ -280,8 +280,8 @@ fn gaps_of_one_second() {
     let ev = &sim.events[0];
     assert_eq!((ev.hits, ev.reason, ev.direction), (4, EmitReason::TrackEnded, Direction::LeftToRight));
     assert_eq!(ev.plate, None);
-    // Largest vehicle box: all equal, the first one is kept.
-    assert_eq!((ev.best_ts_ms, ev.vehicle_bbox), (0, Some(car_box(0.0, 360.0))));
+    // The first box touches the edge of the picture; of the whole ones, all equal, the first is kept.
+    assert_eq!((ev.best_ts_ms, ev.vehicle_bbox), (1_000, Some(car_box(250.0, 360.0))));
 }
 
 #[test]
@@ -463,6 +463,29 @@ fn dedupe_of_a_stopped_vehicle_without_plate() {
     assert_eq!(sim.events.len(), 1, "{:#?}", sim.events);
     assert_eq!(sim.events[0].plate, None);
     assert_eq!(sim.tracker.stats().events_suppressed, 1);
+}
+
+#[test]
+fn one_letter_misread_seconds_later_is_the_same_vehicle() {
+    // The track breaks and the vehicle is picked up again elsewhere in the picture.
+    let pass = |second: &'static str, gap: i64| {
+        let mut sim = Sim::new(TrackerConfig::default());
+        let mut t = 0;
+        for (x0, text) in [(100.0, "DL3SQA1234"), (900.0, second)] {
+            for i in 0..6 {
+                let v = car_box(x0 + 12.0 * i as f32, 380.0);
+                sim.frame(t, &[obj(Some(vehicle(v, "motorcycle")), Some(plate(plate_in(&v), 0.6, text, 0.95)))]);
+                t += FPS6;
+            }
+            empty_frames(&mut sim, t, t + gap, FPS6);
+            t += gap;
+        }
+        sim.finish(t + 4_000);
+        sim.events.len()
+    };
+    assert_eq!(pass("DL3SDA1234", 3_000), 1, "Q read as D");
+    assert_eq!(pass("DL3SQA1235", 3_000), 2, "another number is another vehicle");
+    assert_eq!(pass("DL3SDA1234", 15_000), 2, "much later it may be another vehicle");
 }
 
 #[test]
@@ -690,6 +713,31 @@ fn ocr_waits_for_a_better_crop_or_a_confirmation_interval() {
 }
 
 #[test]
+fn a_vehicle_driving_away_gets_its_confirming_read_from_a_softer_picture() {
+    let plan_at = |qualities: &[f32]| {
+        let cfg = TrackerConfig { reread_interval_ms: 150, max_ocr_per_track: 8, ..TrackerConfig::default() };
+        let mut tracker = Tracker::new(cfg);
+        let mut at = Vec::new();
+        for (i, &quality) in qualities.iter().enumerate() {
+            let ts = i as i64 * 166;
+            let v = car_box(300.0, 300.0);
+            let plates = [PlateDet { bbox: plate_in(&v), conf: 0.8, quality, vehicle: Some(0) }];
+            let assoc = tracker.update(ts, W, H, &[vehicle(v, "car")], &plates);
+            let plan = tracker.plan_ocr(&assoc, &plates);
+            let reads: Vec<_> =
+                plan.iter().map(|&k| (k, PlateRead { text: "KA05MN1234".into(), conf: 0.8, valid: true })).collect();
+            if !plan.is_empty() {
+                at.push(i);
+            }
+            tracker.add_reads(ts, &assoc, &reads);
+        }
+        at
+    };
+    assert_eq!(plan_at(&[0.8, 0.6, 0.55, 0.5]), vec![0, 1], "read again at once, then confirmed");
+    assert_eq!(plan_at(&[0.8, 0.4, 0.3, 0.2]), vec![0], "much worse pictures are not worth a read");
+}
+
+#[test]
 fn rear_vehicle_plate_wrongly_linked_to_front_vehicle_stays_with_its_track() {
     let mut tracker = Tracker::new(TrackerConfig::default());
     // Front vehicle A (big, near the camera) and rear vehicle B, both driving down.
@@ -906,6 +954,38 @@ fn identity_check_splits_a_track_that_jumped_to_another_vehicle() {
     assert_eq!(b.vehicle_class, "suv");
     let stats = sim.tracker.stats();
     assert_eq!((stats.tracks_split, stats.identity_checks), (1, 2), "{stats:?}");
+}
+
+#[test]
+fn blurred_guesses_do_not_split_a_car_from_its_right_number() {
+    // Seen live: glare gave `GJ02CT6929` for `UP82AT6929` in the first pictures (not accepted);
+    // the first clear picture then started a second vehicle.
+    let run = |first: &str| {
+        let cfg = TrackerConfig { verify_interval_ms: 500, reread_interval_ms: 150, max_ocr_per_track: 8, ..TrackerConfig::default() };
+        let mut tracker = Tracker::new(cfg);
+        let mut events = Vec::new();
+        for i in 0..14i64 {
+            let ts = i * 166;
+            let v = car_box(300.0, 300.0);
+            let plates = [PlateDet { bbox: plate_in(&v), conf: 0.8, quality: 0.6, vehicle: Some(0) }];
+            let assoc = tracker.update(ts, W, H, &[vehicle(v, "car")], &plates);
+            let plan = tracker.plan_ocr(&assoc, &plates);
+            let read = if i < 4 {
+                PlateRead { text: first.into(), conf: 0.45, valid: false }
+            } else {
+                PlateRead { text: "UP82AT6929".into(), conf: 0.93, valid: true }
+            };
+            let reads: Vec<_> = plan.iter().map(|&k| (k, read.clone())).collect();
+            tracker.add_reads(ts, &assoc, &reads);
+            events.extend(tracker.take_events(ts));
+        }
+        events.extend(tracker.flush(20_000));
+        let texts: Vec<String> = events.iter().filter_map(|e| e.plate.as_ref().map(|p| p.text.clone())).collect();
+        (tracker.stats().tracks_split, texts)
+    };
+    assert_eq!(run("GJ02CT6929"), (0, vec!["UP82AT6929".to_owned()]));
+    // Guesses with another number altogether: still another vehicle.
+    assert_eq!(run("GJ02CT1538").0, 1);
 }
 
 #[test]
@@ -1319,4 +1399,240 @@ fn a_view_follows_the_track_until_it_ends() {
     sim.tracker.take_events(12 * FPS6 + 60_000);
     assert!(sim.tracker.view(id).is_none(), "the car is gone");
     assert!(sim.tracker.view(NO_TRACK).is_none());
+}
+
+/// Two motorcycles without a readable plate, one after the other through the same place:
+/// both are reported. (Live 2026-12-29: the second one was taken for the first.)
+#[test]
+fn next_vehicle_at_the_same_place_is_reported() {
+    let run = |speed: f32| {
+        let mut sim = Sim::new(TrackerConfig::default());
+        let mut t = 0;
+        for _ in 0..2 {
+            for i in 0..8 {
+                // the last box of the first one is where the second one starts
+                let v = car_box(300.0 + speed * (i - 7) as f32, 380.0);
+                sim.frame(t, &[obj(Some(vehicle(v, "motorcycle")), None)]);
+                t += FPS6;
+            }
+            empty_frames(&mut sim, t, t + 2_500, FPS6);
+            t += 2_500;
+            if speed == 0.0 {
+                continue;
+            }
+            for i in 0..8 {
+                let v = car_box(300.0 + speed * i as f32, 380.0);
+                sim.frame(t, &[obj(Some(vehicle(v, "motorcycle")), None)]);
+                t += FPS6;
+            }
+            empty_frames(&mut sim, t, t + 9_000, FPS6);
+            t += 9_000;
+        }
+        sim.finish(t + 4_000);
+        sim.events.len()
+    };
+    assert_eq!(run(25.0), 4, "four vehicles drove through");
+    assert_eq!(run(0.0), 1, "one that stood still and was hidden for a moment");
+}
+
+/// The second vehicle starts where the first was a moment ago, and both are then in view.
+#[test]
+fn vehicles_seen_side_by_side_are_two() {
+    let mut sim = Sim::new(TrackerConfig::default());
+    let mut t = 0;
+    let mut show = |sim: &mut Sim, xs: &[f32]| {
+        let o: Vec<_> = xs.iter().map(|&x| obj(Some(vehicle(car_box(x, 380.0), "car")), None)).collect();
+        sim.frame(t, &o);
+        t += FPS6;
+    };
+    for _ in 0..8 {
+        show(&mut sim, &[300.0]);
+    }
+    for _ in 0..8 {
+        show(&mut sim, &[300.0, 900.0]);
+    }
+    sim.finish(20_000);
+    assert_eq!(sim.events.len(), 2);
+}
+
+/// A car disappears and a motorcycle turns up beside its place: two events, not one.
+#[test]
+fn another_type_does_not_continue_a_track() {
+    let mut sim = Sim::new(TrackerConfig::default());
+    let mut t = 0;
+    for _ in 0..6 {
+        sim.frame(t, &[obj(Some(vehicle(car_box(500.0, 380.0), "car")), None)]);
+        t += FPS6;
+    }
+    for _ in 0..6 {
+        sim.frame(t, &[obj(Some(vehicle(car_box(640.0, 380.0), "motorcycle")), None)]);
+        t += FPS6;
+    }
+    sim.finish(t + 4_000);
+    assert_eq!(sim.events.len(), 2);
+}
+
+/// The detector changes its mind about one vehicle at the same place: still one event.
+#[test]
+fn a_changed_type_at_the_same_place_is_one_vehicle() {
+    let mut sim = Sim::new(TrackerConfig::default());
+    for (i, class) in ["car", "car", "car", "tempo", "car", "tempo", "car"].into_iter().enumerate() {
+        sim.frame(i as i64 * FPS6, &[obj(Some(vehicle(car_box(500.0 + 10.0 * i as f32, 380.0), class)), None)]);
+    }
+    sim.finish(8_000);
+    assert_eq!(sim.events.len(), 1);
+}
+
+/// In a queue one vehicle is hidden and the next one shows up most of a length further back.
+#[test]
+fn the_vehicle_behind_a_hidden_one_is_reported() {
+    let mut sim = Sim::new(TrackerConfig::default());
+    let mut t = 0;
+    for _ in 0..6 {
+        sim.frame(t, &[obj(Some(vehicle(car_box(900.0, 380.0), "car")), None)]);
+        t += FPS6;
+    }
+    empty_frames(&mut sim, t, t + 3 * FPS6, FPS6);
+    t += 3 * FPS6;
+    let w = car_box(0.0, 0.0).w();
+    for _ in 0..6 {
+        sim.frame(t, &[obj(Some(vehicle(car_box(900.0 - 0.9 * w, 380.0), "car")), None)]);
+        t += FPS6;
+    }
+    sim.finish(t + 4_000);
+    assert_eq!(sim.events.len(), 2);
+}
+
+/// A fast motorcycle that is called a bicycle for a moment stays one vehicle.
+#[test]
+fn motorcycle_called_bicycle_is_one_vehicle() {
+    let mut sim = Sim::new(TrackerConfig::default());
+    let w = car_box(0.0, 0.0).w();
+    for (i, class) in ["motorcycle", "motorcycle", "motorcycle", "bicycle", "bicycle", "motorcycle"].into_iter().enumerate() {
+        sim.frame(i as i64 * FPS6, &[obj(Some(vehicle(car_box(200.0 + 0.7 * w * i as f32, 380.0), class)), None)]);
+    }
+    sim.finish(8_000);
+    assert_eq!(sim.events.len(), 1);
+}
+
+/// With everything saved, each number is in an event or on the check list with its reason.
+#[test]
+fn every_number_is_accounted_for() {
+    let cfg = TrackerConfig { single_hit_conf: 0.0, ..TrackerConfig::default() };
+    let mut t = Tracker::new(cfg);
+    let (mut saved, mut skipped) = (Vec::new(), Vec::new());
+    let car = |x: f32| vehicle(car_box(x, 380.0), "car");
+    for i in 0..200_i64 {
+        let ts = i * FPS6;
+        // one parked car that is hidden now and then, one glimpse every 20 pictures
+        let mut v = if i % 40 < 28 { vec![car(300.0)] } else { vec![] };
+        if i % 20 == 3 {
+            v.push(car(1_300.0));
+        }
+        t.update(ts, 1920, 1080, &v, &[]);
+        saved.extend(t.take_events(ts).into_iter().map(|e| e.track_id));
+        skipped.extend(t.take_skipped());
+    }
+    saved.extend(t.flush(60_000).into_iter().map(|e| e.track_id));
+    skipped.extend(t.take_skipped());
+    assert!(skipped.iter().all(|(_, why)| matches!(why, SkipReason::Repeat(of) if saved.contains(of))), "{skipped:?}");
+    let mut all: Vec<u64> = saved.iter().copied().chain(skipped.iter().map(|(e, _)| e.track_id)).collect();
+    all.sort_unstable();
+    assert_eq!(all, (1..t.next_id()).collect::<Vec<_>>());
+    assert!(!skipped.is_empty() && saved.len() > 5);
+}
+
+/// The scooter's plate is first read as that of the auto behind it: both vehicles are reported.
+#[test]
+fn a_neighbours_plate_does_not_hide_a_vehicle() {
+    for front in ["motorcycle", "car"] {
+        let mut sim = Sim::new(TrackerConfig::default());
+        let behind = car_box(700.0, 300.0);
+        let mine = car_box(300.0, 500.0);
+        let read = |b: &BBox| Some(plate(plate_in(b), 0.8, "DL10AA1366", 0.95));
+        let mut t = 0;
+        for i in 0..24 {
+            let auto = obj(Some(vehicle(behind, "auto_rickshaw")), if i < 6 { read(&behind) } else { None });
+            let scooter = obj(Some(vehicle(mine, front)), if i >= 8 { read(&mine) } else { None });
+            sim.frame(t, &[auto, scooter]);
+            t += FPS6;
+        }
+        sim.finish(t + 4_000);
+        assert_eq!(sim.events.len(), 2, "{front}");
+    }
+}
+
+/// A vehicle can be saved in the first picture it is seen in, and only once.
+#[test]
+fn a_vehicle_is_known_at_first_sight() {
+    let mut t = Tracker::new(TrackerConfig { single_hit_conf: 0.0, ..TrackerConfig::default() });
+    let car = vehicle(car_box(300.0, 380.0), "car");
+    let id = t.update(0, 1920, 1080, std::slice::from_ref(&car), &[]).vehicle_tracks[0];
+    assert_eq!(t.glimpse(id).expect("known at once").vehicle_class, "car");
+    t.update(FPS6, 1920, 1080, &[car], &[]);
+    assert_eq!(t.flush(10_000).len(), 1);
+    assert!(t.glimpse(id).is_none());
+}
+
+/// A plate first seen inside the box of the car beside its own (that one was not detected
+/// yet) goes to its own car as soon as that is seen and the other box no longer holds it.
+#[test]
+fn a_plate_goes_to_the_vehicle_around_it() {
+    let mut t = Tracker::new(TrackerConfig::default());
+    let middle = car_box(420.0, 400.0);
+    let on_middle = |vehicle| PlateDet { bbox: plate_in(&middle), conf: 0.8, quality: 0.5, vehicle: Some(vehicle) };
+    let mut right = 0;
+    for i in 0..3 {
+        right = t.update(i * FPS6, 1920, 1080, &[vehicle(car_box(500.0, 400.0), "car")], &[on_middle(0)]).vehicle_tracks[0];
+    }
+    let cars = [vehicle(car_box(560.0, 400.0), "car"), vehicle(middle, "car")];
+    let a = t.update(3 * FPS6, 1920, 1080, &cars, &[on_middle(1)]);
+    assert_eq!(a.vehicle_tracks[0], right);
+    assert_eq!(a.plate_tracks[0], a.vehicle_tracks[1]);
+}
+
+/// The photo shows the whole vehicle, also when a cut-off view is larger and has the better
+/// read; the plate of that read is given as well.
+#[test]
+fn the_photo_shows_the_whole_vehicle() {
+    let mut t = Tracker::new(TrackerConfig::default());
+    let mut out = Vec::new();
+    let mut photo = Vec::new();
+    for i in 0..5_i64 {
+        let y = 900.0 - 60.0 * i as f32;
+        let b = BBox::new(600.0, y, 900.0, (y + 300.0).min(1080.0));
+        let p = PlateDet { bbox: BBox::new(700.0, y + 100.0, 780.0, y + 125.0), conf: 0.8, quality: 0.9 - 0.1 * i as f32, vehicle: Some(0) };
+        let a = t.update(i * FPS6, 1920, 1080, &[vehicle(b, "car")], &[p]);
+        photo.extend(a.photo_improved.iter().map(|_| i));
+        t.add_reads(i * FPS6, &a, &[(0, PlateRead { text: "DL1CAB1234".into(), conf: 0.95, valid: true })]);
+        out.extend(t.take_events(i * FPS6));
+    }
+    assert_eq!(out.len(), 1, "waits for the whole vehicle, then reports at once");
+    let e = &out[0];
+    assert!(e.whole_vehicle && e.is_photo && e.read_plate_bbox.is_some() && e.plate_bbox.is_some());
+    assert!(e.vehicle_bbox.unwrap().y2 < 1080.0);
+    assert_eq!(e.best_ts_ms, photo.last().unwrap() * FPS6);
+}
+
+/// Without a plate only clear vehicles are reported; with one, all are.
+#[test]
+fn unclear_vehicles_without_a_plate_are_left_out() {
+    let run = |conf: f32, x: f32, frames: i64, read: bool| {
+        let mut t = Tracker::new(TrackerConfig { no_plate_conf: 0.6, ..TrackerConfig::default() });
+        let b = car_box(x, 380.0);
+        let v = VehicleDet { class_conf: conf, ..vehicle(b, "car") };
+        for i in 0..frames {
+            let p = PlateDet { bbox: plate_in(&b), conf: 0.8, quality: 0.8, vehicle: Some(0) };
+            let a = t.update(i * FPS6, 1920, 1080, std::slice::from_ref(&v), if read { std::slice::from_ref(&p) } else { &[] });
+            if read {
+                t.add_reads(i * FPS6, &a, &[(0, PlateRead { text: "DL1CAB1234".into(), conf: 0.9, valid: true })]);
+            }
+        }
+        (t.flush(60_000).len(), t.take_skipped().len())
+    };
+    assert_eq!(run(0.8, 300.0, 3, false), (1, 0), "clear and whole");
+    assert_eq!(run(0.4, 300.0, 3, false), (0, 1), "unclear: on the check list");
+    assert_eq!(run(0.8, 0.0, 3, false), (0, 1), "a glimpse at the edge");
+    assert_eq!(run(0.8, 0.0, 12, false), (1, 0), "at the edge, but long enough");
+    assert_eq!(run(0.4, 0.0, 3, true).0, 1, "a plate is always reported");
 }

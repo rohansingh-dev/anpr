@@ -737,7 +737,7 @@ dialog.modal.pic{width:min(1000px,calc(100vw - 32px));max-width:none}
         <table class="data" id="ev-table">
           <caption class="sr-only">Vehicle events matching the filters, newest first. Select a plate to open its details.</caption>
           <thead><tr>
-            <th scope="col">Time</th><th scope="col">Plate</th><th scope="col">Vehicle</th><th scope="col">Colour</th>
+            <th scope="col">Time</th><th scope="col">No.</th><th scope="col">Plate</th><th scope="col">Vehicle</th><th scope="col">Colour</th>
             <th scope="col">Camera</th><th scope="col" class="r">Confidence</th><th scope="col">Direction</th>
             <th scope="col">Watchlist</th><th scope="col">Plate image</th>
           </tr></thead>
@@ -1301,8 +1301,8 @@ dialog.modal.pic{width:min(1000px,calc(100vw - 32px));max-width:none}
 /* ============================================================================
    Constants
    ========================================================================== */
-const VEHICLE_TYPES = ['car', 'motorcycle', 'auto_rickshaw', 'tempo', 'truck', 'bus', 'bicycle', 'tractor', 'unknown'];
-const TYPE_LABELS = { car: 'Car', motorcycle: 'Motorcycle', auto_rickshaw: 'Auto-rickshaw', tempo: 'Tempo', truck: 'Truck', bus: 'Bus', bicycle: 'Bicycle', tractor: 'Tractor', unknown: 'Unknown' };
+const VEHICLE_TYPES = ['car', 'motorcycle', 'auto_rickshaw', 'tempo', 'truck', 'bus', 'bicycle', 'other', 'unknown'];
+const TYPE_LABELS = { car: 'Car', motorcycle: 'Motorcycle', auto_rickshaw: 'Auto-rickshaw', tempo: 'Tempo', truck: 'Truck', bus: 'Bus', bicycle: 'Bicycle', tractor: 'Tractor', other: 'Other', unknown: 'Unknown' };
 const COLOURS = { white: '#f3f4f6', silver: '#c4c8ce', grey: '#80868f', black: '#17191c', red: '#d32f2f', blue: '#2458c6', green: '#2f8a3f', yellow: '#f1c40f', orange: '#ef7d1a', brown: '#7b4f2e', maroon: '#7a1f2b', purple: '#6c3fa1', pink: '#e56aa6', cyan: '#1db3c8', gold: '#c9a227' };
 const COLOUR_NAMES = [...Object.keys(COLOURS), 'unknown'];
 const DIRECTIONS = { approaching: 'Approaching', receding: 'Receding', left_to_right: 'Left to right', right_to_left: 'Right to left', stationary: 'Stationary', unknown: 'Unknown' };
@@ -1594,7 +1594,7 @@ function plateChip(text, o = {}) {
   const size = o.size ? ' ' + o.size : '';
   if (!text) return h('span', { class: 'plate none' + size }, h('span', { class: 'plate-txt' }, o.emptyText || 'No plate'));
   const unverified = o.valid === false;
-  return h('span', { class: 'plate' + size + (unverified ? ' unverified' : ''), title: unverified ? 'Format not recognised: check the plate image' : null },
+  return h('span', { class: 'plate' + size + (unverified ? ' unverified' : ''), title: o.title || (unverified ? 'Format not recognised: check the plate image' : null) },
     h('span', { class: 'plate-ind', 'aria-hidden': 'true' }, 'IND'),
     h('span', { class: 'plate-txt' }, plateGroups(text).map((g) => h('span', null, g))));
 }
@@ -1612,7 +1612,11 @@ function plateStatus(ev) {
   const v = ev.plate_status != null ? ev.plate_status : isObj(ev.extra) ? ev.extra.plate_status : null;
   return typeof v === 'string' ? v.toLowerCase() : '';
 }
+/** The number of a vehicle and its plate on this camera, as on the picture; it is never used twice. */
+function vehicleNo(ev) { const n = num(isObj(ev && ev.extra) ? ev.extra.track_id : null); return n != null ? '#' + n : ''; }
 const isUnconfirmed = (ev) => plateStatus(ev) === 'unconfirmed';
+/** An unconfirmed read is shown as the best guess: dashed frame here, "Not sure" beside it. */
+const eventPlate = (ev, o) => plateChip(ev.plate_text, { ...o, valid: ev.plate_valid !== false && !isUnconfirmed(ev), title: isUnconfirmed(ev) ? UNCONFIRMED_TIP : null });
 function listLevel(list) {
   const l = str(list).toLowerCase();
   if (/^(whitelist|allowlist|allow|allowed|permit|permitted)$/.test(l)) return 'allow';
@@ -1643,7 +1647,7 @@ function hitBadge(hit) {
 const UNCONFIRMED_TIP = 'The server could not confirm this read (too few agreeing reads), so it raised no alert and sent no webhook. Check the plate image.';
 function validityBadge(ev) {
   if (!ev.plate_text) return null;
-  if (isUnconfirmed(ev)) { const b = badge('warn', 'Unconfirmed'); b.title = UNCONFIRMED_TIP; return b; }
+  if (isUnconfirmed(ev)) { const b = badge('warn', 'Not sure'); b.title = UNCONFIRMED_TIP; return b; }
   return ev.plate_valid === false ? badge('warn', 'Check plate') : null;
 }
 function errorBlock(message, retry) {
@@ -2071,7 +2075,7 @@ const Hub = {
    the EventSource; the other tabs get the same messages through the Hub.
    ========================================================================== */
 const CONN = { live: ['is-live', 'Live'], connecting: ['is-wait', 'Connecting'], reconnecting: ['is-wait', 'Reconnecting'], offline: ['is-down', 'Offline'] };
-const SSE_KINDS = ['plate', 'alert', 'vehicle', 'camera', 'lagged'];
+const SSE_KINDS = ['plate', 'alert', 'vehicle', 'seen', 'camera', 'lagged'];
 function setConn(stateName) {
   const el = $('#conn');
   const [cls, label] = CONN[stateName] || CONN.connecting;
@@ -2109,7 +2113,7 @@ const Stream = {
     if (!session.signedIn || !Hub.owns()) return;
     this.setState(this.everOpened || this.everLive ? 'reconnecting' : 'connecting');
     let es;
-    try { es = new EventSource(withKey(url('v1/events/stream'))); } catch (e) { this.schedule(); return; }
+    try { es = new EventSource(withKey(url('v1/events/stream?seen=true'))); } catch (e) { this.schedule(); return; }
     this.es = es;
     es.onopen = () => {
       if (this.es !== es) return;
@@ -2130,6 +2134,7 @@ const Stream = {
     if (!session.signedIn) return;
     if (kind === 'camera') this.onCamera(data);
     else if (kind === 'lagged') this.onLagged();
+    else if (kind === 'seen') { const d = this.parse(data); if (d && d.removed) Feed.remove(str(d.id)); else if (d) Feed.add(d, false, true); }
     else if (kind === 'plate' || kind === 'alert' || kind === 'vehicle' || kind === 'message') this.onEvent(data, kind === 'alert');
   },
   onLagged: debounce(() => { if (session.signedIn) { Feed.backfill(true); Cams.load().catch(noop); } }, 800),
@@ -2309,14 +2314,23 @@ const Feed = {
     this.setPaused(false);
   },
   reset() { this.items = []; this.ids.clear(); this.pending = []; this.loadedOnce = false; put(this.list); this.setPaused(false); this.updateEmpty(); },
-  add(ev, forced) {
+  /** A vehicle saved at first sight that turned out to be one already saved. */
+  remove(id) {
+    if (!this.ids.delete(id)) return;
+    this.pending = this.pending.filter((x) => str(x.id) !== id);
+    const i = this.items.findIndex((x) => str(x.id) === id);
+    if (i >= 0) { this.items.splice(i, 1); if (this.list.children[i]) this.list.children[i].remove(); }
+    this.updateEmpty();
+  },
+  /** `seen`: still in view, so its plate is not final and raises no alert yet. */
+  add(ev, forced, seen) {
     const id = str(ev.id);
     // An SSE `alert` that carries its hits is classified by them (a whitelist hit is no alarm); only an alert
     // without a hit list is escalated on trust.
     if (forced && !hitsOf(ev).length) ev._alert = true;
     const level = levelOf(ev, ev._alert);
-    if (level === 'alert' || level === 'watch') Alerts.raise(ev, level);
-    LiveView.noteRead(ev, level);
+    if (!seen && (level === 'alert' || level === 'watch')) Alerts.raise(ev, level);
+    if (!seen) LiveView.noteRead(ev, level);
     if (this.ids.has(id)) { this.merge(ev); return; }
     this.ids.add(id);
     if (this.paused) {
@@ -2392,15 +2406,15 @@ const Feed = {
     const hits = hitsOf(ev);
     const thumb = h('span', { class: 'read-thumb', 'aria-hidden': 'true' });
     if (withThumb) this.addThumb(thumb, ev); else thumb.append(icon('image'));
-    const label = [ev.plate_text ? 'Plate ' + plateGroups(ev.plate_text).join(' ') : 'No plate read', ev.plate_text && isUnconfirmed(ev) ? 'unconfirmed' : null,
+    const label = [ev.plate_text ? 'Plate ' + plateGroups(ev.plate_text).join(' ') + (isUnconfirmed(ev) ? ', not sure' : '') : 'No plate read',
       typeLabel(ev.vehicle_type), ev.vehicle_color ? humanize(ev.vehicle_color) : null, Cams.name(ev.camera_id), fmtTime(ts),
       level === 'alert' ? 'blacklist match' : level === 'watch' ? 'watchlist match' : level === 'allow' ? 'whitelist match' : null].filter(Boolean).join(', ');
     const btn = h('button', { type: 'button', class: 'read' + (level && level !== 'allow' ? ' lv-' + level : ''), 'data-id': id, 'aria-label': label },
       thumb,
       h('span', { class: 'read-body' },
-        h('span', { class: 'read-top' }, plateChip(ev.plate_text, { size: 'lg', valid: ev.plate_valid !== false }), validityBadge(ev),
+        h('span', { class: 'read-top' }, eventPlate(ev, { size: 'lg' }), validityBadge(ev),
           ev.plate_text ? h('span', { class: 'read-conf num', title: 'Plate confidence' }, fmtConf(ev.plate_conf)) : null),
-        h('span', { class: 'read-meta' }, h('span', null, typeLabel(ev.vehicle_type)), colourChip(ev.vehicle_color),
+        h('span', { class: 'read-meta' }, vehicleNo(ev) ? h('span', { class: 'num', title: 'Vehicle number on this camera' }, vehicleNo(ev)) : null, h('span', null, typeLabel(ev.vehicle_type)), colourChip(ev.vehicle_color),
           h('span', null, Cams.name(ev.camera_id)), h('time', { class: 'num', datetime: isoOf(ts) || null, title: fmtFull(ts) }, fmtTime(ts))),
         hits.length ? h('span', { class: 'read-tags' }, hits.slice(0, 3).map(hitBadge)) : ev._alert ? h('span', { class: 'read-tags' }, badge('bad', 'Alert', 'alert')) : null));
     return h('li', { 'data-id': id }, btn);
@@ -2625,8 +2639,8 @@ const LiveView = {
     const ts = tsOf(ev);
     if (t.lastTs != null && ts != null && ts < t.lastTs) return;
     t.lastTs = ts;
-    put(t.read, plateChip(ev.plate_text, { size: 'sm', valid: ev.plate_valid !== false }),
-      h('span', { class: 'tile-read-meta' }, [typeLabel(ev.vehicle_type), fmtTime(ts)].join(' · ')));
+    put(t.read, eventPlate(ev, { size: 'sm' }),
+      h('span', { class: 'tile-read-meta' }, [vehicleNo(ev), typeLabel(ev.vehicle_type), fmtTime(ts)].filter(Boolean).join(' · ')));
     t.read.classList.toggle('alert', level === 'alert' || level === 'watch');
     t.read.hidden = false;
   },
@@ -2784,11 +2798,11 @@ const Drawer = {
     this.ev = ev;
     const ts = tsOf(ev);
     const level = levelOf(ev, ev._alert);
-    $('#dr-title').textContent = 'Event details: ' + (ev.plate_text ? plateGroups(ev.plate_text).join(' ') : 'no plate');
-    put($('#dr-plate'), plateChip(ev.plate_text, { size: 'xl', valid: ev.plate_valid !== false }));
+    $('#dr-title').textContent = 'Event details: ' + (ev.plate_text ? plateGroups(ev.plate_text).join(' ') + (isUnconfirmed(ev) ? ' (not sure)' : '') : 'no plate');
+    put($('#dr-plate'), eventPlate(ev, { size: 'xl' }));
     const badges = [];
-    if (ev.plate_text) badges.push(ev.plate_valid === false ? badge('warn', 'Format not recognised') : badge('good', 'Valid format'));
-    if (ev.plate_text && isUnconfirmed(ev)) { const b = badge('warn', 'Unconfirmed read'); b.title = UNCONFIRMED_TIP; badges.push(b); }
+    if (ev.plate_text && !isUnconfirmed(ev)) badges.push(ev.plate_valid === false ? badge('warn', 'Format not recognised') : badge('good', 'Valid format'));
+    if (ev.plate_text && isUnconfirmed(ev)) { const b = badge('warn', 'Plate not sure'); b.title = UNCONFIRMED_TIP; badges.push(b); }
     for (const hit of hitsOf(ev)) badges.push(hitBadge(hit));
     if (!hitsOf(ev).length && ev._alert) badges.push(badge('bad', 'Alert', 'alert'));
     badges.push(h('span', { class: 'faint' }, `${Cams.name(ev.camera_id)} · ${fmtFull(ts)}`));
@@ -2824,7 +2838,7 @@ const Drawer = {
     const actions = h('div', { class: 'dr-actions' },
       ev.plate_text ? h('button', { type: 'button', class: 'btn sm', onclick: () => copyText(normPlate(ev.plate_text)) }, icon('copy', 'sm'), h('span', null, 'Copy plate')) : null,
       ev.plate_text ? h('button', { type: 'button', class: 'btn sm', onclick: () => { this.close(); location.hash = '#events?' + qstr({ plate: normPlate(ev.plate_text) }); } }, icon('search', 'sm'), h('span', null, 'All events for this plate')) : null,
-      ev.plate_text ? h('button', { type: 'button', class: 'btn sm', onclick: () => { this.close(); location.hash = '#watchlist?' + qstr({ plate: normPlate(ev.plate_text) }); } }, icon('shield', 'sm'), h('span', null, 'Add to watchlist')) : null,
+      ev.plate_text && !isUnconfirmed(ev) ? h('button', { type: 'button', class: 'btn sm', onclick: () => { this.close(); location.hash = '#watchlist?' + qstr({ plate: normPlate(ev.plate_text) }); } }, icon('shield', 'sm'), h('span', null, 'Add to watchlist')) : null,
       h('button', { type: 'button', class: 'btn sm', onclick: () => copyText(JSON.stringify(stripLocal(ev), null, 2)) }, icon('copy', 'sm'), h('span', null, 'Copy JSON')));
     put(this.body, 
       h('p', { class: 'form-error', id: 'dr-note', hidden: true }),
@@ -2832,7 +2846,7 @@ const Drawer = {
       actions,
       h('div', { class: 'groups' },
         h('section', { class: 'group' }, h('h3', null, 'Plate read'), kv([
-          ['Plate', ev.plate_text ? h('span', { class: 'mono' }, ev.plate_text) : 'None'],
+          [isUnconfirmed(ev) ? 'Plate, best guess' : 'Plate', ev.plate_text ? h('span', { class: 'mono' }, ev.plate_text) : 'None'],
           ['Raw OCR', ev.plate_raw ? h('span', { class: 'mono' }, ev.plate_raw) : null],
           ['Confidence', ev.plate_text ? fmtConf(ev.plate_conf) : null],
           ['Format', ev.plate_format ? FORMATS[str(ev.plate_format).toLowerCase()] || humanize(ev.plate_format) : null],
@@ -2840,6 +2854,7 @@ const Drawer = {
           ['Votes', ev.reads != null || ev.votes != null ? `${fmtInt(ev.votes)} of ${fmtInt(ev.reads)} reads agree` : null]
         ])),
         h('section', { class: 'group' }, h('h3', null, 'Vehicle'), kv([
+          ['Vehicle and plate no.', vehicleNo(ev) ? h('span', { class: 'mono' }, vehicleNo(ev)) : null],
           ['Type', typeLabel(ev.vehicle_type) + (num(ev.vehicle_type_conf) != null ? ` · ${fmtConf(ev.vehicle_type_conf)}` : '')],
           ['Colour', h('span', { class: 'pair' }, colourChip(ev.vehicle_color), num(ev.vehicle_color_conf) != null ? `· ${fmtConf(ev.vehicle_color_conf)}` : null)],
           ['Direction', ev.direction ? DIRECTIONS[str(ev.direction).toLowerCase()] || humanize(ev.direction) : null],
@@ -2881,13 +2896,13 @@ function stripLocal(ev) { const o = Object.assign({}, ev); delete o._alert; retu
 /* ============================================================================
    Events view: search, pagination, CSV export
    ========================================================================== */
-const EVENT_CSV = ['id', 'seq', 'time_local', 'ts', 'ts_ms', 'camera_id', 'camera_name', 'source', 'plate_text', 'plate_raw', 'plate_conf', 'plate_valid',
+const EVENT_CSV = ['id', 'seq', 'vehicle_no', 'time_local', 'ts', 'ts_ms', 'camera_id', 'camera_name', 'source', 'plate_text', 'plate_raw', 'plate_conf', 'plate_valid',
   'plate_format', 'state_code', 'vehicle_type', 'vehicle_type_conf', 'vehicle_color', 'vehicle_color_conf', 'direction', 'votes', 'reads',
   'watchlist', 'annotated_image_url', 'full_image_url', 'plate_image_url', 'vehicle_image_url'];
 function eventCsvRow(ev) {
   const ts = tsOf(ev);
   const hits = hitsOf(ev).map((x) => [x.list, x.label].filter(Boolean).join(': ')).join(' | ');
-  return [ev.id, ev.seq, fmtFull(ts), ev.ts || isoOf(ts), ts, ev.camera_id, Cams.name(ev.camera_id), ev.source, ev.plate_text, ev.plate_raw, ev.plate_conf, ev.plate_valid,
+  return [ev.id, ev.seq, vehicleNo(ev).slice(1), fmtFull(ts), ev.ts || isoOf(ts), ts, ev.camera_id, Cams.name(ev.camera_id), ev.source, ev.plate_text, ev.plate_raw, ev.plate_conf, ev.plate_valid,
     ev.plate_format, ev.state_code, ev.vehicle_type, ev.vehicle_type_conf, ev.vehicle_color, ev.vehicle_color_conf, ev.direction, ev.votes, ev.reads,
     hits, absUrl(ev.annotated_image_url), absUrl(ev.full_image_url), absUrl(ev.plate_image_url), absUrl(ev.vehicle_image_url)];
 }
@@ -3024,7 +3039,7 @@ const EventsView = {
       if (my === this.token) { wrap.classList.remove('loading'); setBusy($('#ev-more'), false); this.footer(); }
     }
   },
-  skeletonRows() { return Array.from({ length: 6 }, () => h('tr', null, h('td', { colspan: 9 }, h('div', { class: 'skeleton line' })))); },
+  skeletonRows() { return Array.from({ length: 6 }, () => h('tr', null, h('td', { colspan: 10 }, h('div', { class: 'skeleton line' })))); },
   footer() {
     const n = this.rows.length;
     $('#ev-empty').hidden = !(this.searched && n === 0 && $('#ev-error').hidden);
@@ -3042,8 +3057,9 @@ const EventsView = {
     const crop = evImage(ev, 'plate');
     return h('tr', { class: 'clickable' + (level === 'alert' || level === 'watch' ? ' lv-' + level : ''), 'data-i': i },
       h('td', { class: 'nowrap num', title: fmtFull(ts) }, h('time', { datetime: isoOf(ts) || null }, fmtTime(ts))),
-      h('td', { class: 'nowrap' }, h('button', { type: 'button', class: 'plate-btn', 'aria-label': `Open event, plate ${ev.plate_text ? plateGroups(ev.plate_text).join(' ') : 'not read'}, ${fmtTime(ts)}` },
-        plateChip(ev.plate_text, { valid: ev.plate_valid !== false })), validityBadge(ev)),
+      h('td', { class: 'nowrap num' }, vehicleNo(ev) || '—'),
+      h('td', { class: 'nowrap' }, h('button', { type: 'button', class: 'plate-btn', 'aria-label': `Open event, plate ${ev.plate_text ? plateGroups(ev.plate_text).join(' ') + (isUnconfirmed(ev) ? ', not sure' : '') : 'not read'}, ${fmtTime(ts)}` },
+        eventPlate(ev)), validityBadge(ev)),
       h('td', { class: 'nowrap' }, typeLabel(ev.vehicle_type), num(ev.vehicle_type_conf) != null ? h('div', { class: 'cell-sub num' }, fmtConf(ev.vehicle_type_conf)) : null),
       h('td', { class: 'nowrap' }, colourChip(ev.vehicle_color)),
       h('td', null, Cams.name(ev.camera_id)),

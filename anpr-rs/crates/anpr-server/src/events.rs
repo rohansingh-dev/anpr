@@ -94,6 +94,8 @@ pub async fn get(State(state): State<S>, caller: Caller, Path(id): Path<String>)
 pub async fn stream(State(state): State<S>, caller: Caller, Query(q): Params) -> ApiResult<Response> {
     let cam = text(&q, "camera_id").map(|c| caller.full_id(&c));
     let include_unconfirmed = text(&q, "unconfirmed").is_none_or(|v| parse_bool(&v));
+    // Vehicles still in view, for the dashboard: only for who asks, others get each vehicle once.
+    let include_seen = text(&q, "seen").is_some_and(|v| parse_bool(&v));
     let place = stream_place(&caller)?;
     let mut rx = state.bus.subscribe();
     let stream = async_stream::stream! {
@@ -111,6 +113,7 @@ pub async fn stream(State(state): State<S>, caller: Caller, Query(q): Params) ->
                 Ok(m) => {
                     if !caller.owns(&m.camera_id) || cam.as_deref().is_some_and(|c| c != m.camera_id) { continue; }
                     if m.kind == "vehicle" && !include_unconfirmed { continue; }
+                    if m.kind == "seen" && !include_seen { continue; }
                     if !caller.still_welcome() { break; }
                     yield Ok::<Event, std::convert::Infallible>(Event::default().event(m.kind).data(m.data.as_str()));
                 }

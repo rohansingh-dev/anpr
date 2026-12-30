@@ -72,6 +72,8 @@ pub struct CameraConfig {
     /// 0 means the default (10000); never shorter than 500 ms or three frame intervals.
     /// The first frame of a connection may take twice as long.
     pub read_timeout_ms: u64,
+    /// Longest wait for the first frame of a connection in ms (0 = twice the read timeout).
+    pub connect_timeout_ms: u64,
     /// First reconnect delay in ms (default 1000, minimum 100).
     pub reconnect_initial_ms: u64,
     /// Reconnect delay cap in ms (default 30000). Delays grow exponentially with jitter.
@@ -100,6 +102,7 @@ impl Default for CameraConfig {
             realtime: true,
             loop_file: false,
             read_timeout_ms: DEFAULT_READ_TIMEOUT_MS,
+            connect_timeout_ms: 0,
             reconnect_initial_ms: 1_000,
             reconnect_max_ms: 30_000,
             http_proxy: None,
@@ -125,6 +128,7 @@ impl fmt::Debug for CameraConfig {
             .field("realtime", &self.realtime)
             .field("loop_file", &self.loop_file)
             .field("read_timeout_ms", &self.read_timeout_ms)
+            .field("connect_timeout_ms", &self.connect_timeout_ms)
             .field("reconnect_initial_ms", &self.reconnect_initial_ms)
             .field("reconnect_max_ms", &self.reconnect_max_ms)
             .field("http_proxy", &self.http_proxy.as_deref().map(mask_url))
@@ -227,7 +231,10 @@ impl CameraConfig {
     /// Budget for connecting, probing and receiving the first frame: twice
     /// [`read_timeout`](CameraConfig::read_timeout) (slow RTSP handshakes, long GOPs).
     pub fn connect_timeout(&self) -> Duration {
-        self.read_timeout().saturating_mul(2)
+        match self.connect_timeout_ms {
+            0 => self.read_timeout().saturating_mul(2),
+            ms => Duration::from_millis(ms).max(self.read_timeout()),
+        }
     }
 
     pub(crate) fn transport_mode(&self) -> Result<TransportMode, CameraError> {
@@ -329,6 +336,8 @@ mod tests {
         let slow = CameraConfig { fps: 0.1, ..cfg("x") };
         assert_eq!(slow.read_timeout(), Duration::from_millis(30_000));
         assert_eq!(slow.connect_timeout(), Duration::from_millis(60_000));
+        let quick = CameraConfig { read_timeout_ms: 4_000, connect_timeout_ms: 20_000, ..cfg("x") };
+        assert_eq!((quick.read_timeout(), quick.connect_timeout()), (Duration::from_secs(4), Duration::from_secs(20)));
     }
 
     #[test]

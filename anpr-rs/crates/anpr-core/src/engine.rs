@@ -221,6 +221,15 @@ impl std::fmt::Debug for Model {
     }
 }
 
+/// CPUs this process may use when that is fewer than the machine has (`docker --cpus`, cgroup
+/// quota, affinity). ONNX Runtime does not look at such limits: it would start one thread per
+/// core of the machine, and they would mostly wait for each other. `None`: no limit.
+fn cpu_limit() -> Option<usize> {
+    let allowed = std::thread::available_parallelism().ok()?.get();
+    let machine = std::fs::read_to_string("/proc/cpuinfo").ok()?.lines().filter(|l| l.starts_with("processor")).count();
+    (allowed < machine).then_some(allowed)
+}
+
 fn build_session(path: &Path, dev: &Device, opts: &EngineOptions, level: OptLevel) -> Result<Session> {
     let env = environment()?;
     let mut b = Session::builder(env).map_err(|e| anyhow!("{e}"))?;
@@ -230,8 +239,9 @@ fn build_session(path: &Path, dev: &Device, opts: &EngineOptions, level: OptLeve
         OptLevel::All => GraphOptimizationLevel::Level3,
     };
     b = b.with_optimization_level(lvl).map_err(|e| anyhow!("{e}"))?;
-    if opts.intra_threads > 0 {
-        b = b.with_intra_threads(opts.intra_threads).map_err(|e| anyhow!("{e}"))?;
+    let threads = if opts.intra_threads > 0 { opts.intra_threads } else { cpu_limit().unwrap_or(0) };
+    if threads > 0 {
+        b = b.with_intra_threads(threads).map_err(|e| anyhow!("{e}"))?;
     }
     if let Some(p) = provider_for(dev, opts.intra_threads) {
         // DirectML requires sequential execution and no memory pattern.

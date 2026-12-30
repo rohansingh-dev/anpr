@@ -121,7 +121,9 @@ with `device = "auto"`, inference silently runs on the CPU. Steps:
    `device = "auto"` the same fallback is only logged at debug level.
 
 ffmpeg hardware decoding with `hwaccel = "cuda"` needs the same device access.
-The Docker image is CPU-only.
+Docker: `deploy/docker/Dockerfile` is the CPU image, `deploy/docker/Dockerfile.gpu` the NVIDIA one
+(`docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build`). In the NVIDIA image
+set `"hwaccel": "cuda"` on a camera to decode its video on the card too.
 
 ## 2. Install
 
@@ -712,7 +714,7 @@ sudo systemctl start anpr
 Models are replaced by name when the new bundle contains them: to roll a model
 back, re-run the installer with the previous bundle's `--models`.
 
-**Docker:** pin the image (`ANPR_IMAGE=registry.example.com/anpr:1.0.0` in
+**Docker:** pin the image (`ANPR_IMAGE=registry.example.com/anpr:1.1.0` in
 `.env`), then `docker compose pull && docker compose up -d` (or `up -d
 --build` when building locally). Rollback: set the previous tag and run
 `docker compose up -d` again. Back up `/data` first.

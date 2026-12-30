@@ -281,7 +281,7 @@ always returns 200 while the HTTP server runs. Without a key (and with the key o
 company) it answers only this:
 
 ```json
-{"status": "ok", "version": "1.0.0", "uptime_s": 86400}
+{"status": "ok", "version": "1.1.0", "uptime_s": 86400}
 ```
 
 With an admin key it also tells what the service runs on and with:
@@ -299,19 +299,19 @@ const health = await api("GET", "/v1/health");
 ```json
 {
   "status": "ok",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "uptime_s": 86400,
   "device": "auto",
   "providers": ["cpu"],
   "host": {"cpus": 8, "total_memory_mb": 15872, "used_memory_mb": 6120, "os": "Linux 24.04 Ubuntu"},
   "models": {
     "detect_mode": "vehicle_first",
-    "detector": "/opt/anpr/models/plate_yolo11s.onnx",
+    "detector": "/opt/anpr/models/plate_dfine_s.onnx",
     "detector_classes": ["plate", "vehicle"],
     "detector_input": [640, 640],
     "detector_provider": "cpu",
-    "vehicle_detector": "/opt/anpr/models/anpr_veh7_n.onnx",
-    "vehicle_detector_classes": ["car", "motorcycle", "auto_rickshaw", "tempo", "truck", "bus", "bicycle"],
+    "vehicle_detector": "/opt/anpr/models/vehicle_dfine_s.onnx",
+    "vehicle_detector_classes": ["car", "motorcycle", "auto_rickshaw", "tempo", "truck", "bus", "bicycle", "other"],
     "vehicle_types_from": "vehicle_detector",
     "ocr": "/opt/anpr/models/plate_ocr_lite.onnx",
     "ocr_head": "slots",
@@ -370,7 +370,7 @@ const info = await api("GET", "/v1");
 ```
 
 ```json
-{"ok": true, "service": "anpr", "version": "1.0.0", "base_url": "https://anpr.example.com",
+{"ok": true, "service": "anpr", "version": "1.1.0", "base_url": "https://anpr.example.com",
  "auth": "X-API-Key header or Authorization: Bearer <key>", "endpoints": ["GET /v1/health", "..."],
  "models": {"...": "..."}}
 ```
@@ -940,6 +940,16 @@ for await (const ev of allEvents({ camera_id: "gate1", confirmed_only: "true" })
 ```
 
 Response: `{"ok": true, "events": [Event, ...], "next_before": 1041}`.
+
+**Pictures:** `full_image` shows the whole vehicle when it was ever fully in view
+(`extra.whole_vehicle`). `plate_image` is where the plate was read best, which can be another
+picture; `plate_bbox` is `null` when the plate is not visible in `full_image`.
+
+**Vehicles still in view:** a camera's vehicle is listed as soon as its plate is confirmed, with
+`extra.in_view: true`; one without a confirmed plate is listed when it is finished. What is known about it can still change, and it can be taken back when
+it turns out to be a vehicle already listed. When it is finished the event keeps its `id`,
+gets a new, higher `seq`, and `in_view` is gone. Polling with `after`, the live stream and
+webhooks give finished vehicles only, each one once.
 
 **Polling:** with `after` the response is `{"ok": true, "events": [...], "next_after": 1234}`.
 Store the events, save `next_after` and ask again with it: at once while events come,
@@ -1632,7 +1642,7 @@ webhooks.
 | `full_image_url`, `annotated_image_url`, `plate_image_url`, `vehicle_image_url` | string or null | URLs of the same files (section 13) |
 | `watchlist_hits` | array | `[{"entry_id", "list", "plate", "label", "distance"}]`; `distance` 0 = exact |
 | `plate_status` | string | Live: `confirmed`, `unconfirmed` (plate seen, reads did not confirm), `none` (no plate). API: `single_image_read`, `unconfirmed`, `none` |
-| `extra` | object | Diagnostics (may change): `accepted_reads`, `verifier`, `linked_vehicle`, `plate_moved`, `track_id`, `first_seen_ms`, `last_seen_ms`, `emit_reason` (`confident`, `track_ended`, `max_age`, `flush`), `state_name`, `plate_reads` (`[[text, confidence], ...]`) |
+| `extra` | object | `track_id`: the number of this vehicle and its plate on this camera, as drawn on the pictures (`#381`). It goes on after a restart and is never used twice; `camera_id` + `track_id` is unique, and so is `id`. The rest is diagnostics (may change): `accepted_reads`, `verifier`, `linked_vehicle`, `plate_moved`, `track_id`, `first_seen_ms`, `last_seen_ms`, `emit_reason` (`confident`, `track_ended`, `max_age`, `flush`), `state_name`, `plate_reads` (`[[text, confidence], ...]`) |
 
 Example (live, confirmed):
 

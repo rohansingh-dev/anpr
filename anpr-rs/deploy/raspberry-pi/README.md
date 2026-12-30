@@ -1,5 +1,9 @@
 # ANPR on Raspberry Pi and other low-power ARM64 boards
 
+> **Not tried on a real Pi yet.** The two small models, `vehicle_dfine_n_416.onnx` and `plate_dfine_n.onnx` (D-FINE,
+> Apache-2.0, since 2026-12-30), were tested on a laptop only. There a picture takes about 1.5 times as long as with the models
+> before them, so measure with `anpr bench` and lower `stream.fps` if needed.
+
 This guide covers running `anpr` on a Raspberry Pi 4/5 (or a similar 64-bit ARM
 board) as an always-on edge unit: one or two cameras, plates read on the device,
 events and evidence stored locally and pushed to your systems by webhook.
@@ -217,9 +221,9 @@ recommended cross build.)*
 | `engine.device` | `"cpu"` | No GPU execution provider on the Pi. |
 | `engine.intra_threads` | `3` | Leaves one core for ffmpeg decoding, HTTP and the OS. |
 | `engine.sessions_per_model` | `1` | One concurrent inference per model; more sessions only add memory and contention on 4 cores. |
-| `models.vehicle_detector` | `anpr_veh7_n_416.onnx` | Stage 1: finds the vehicles (7 Indian types) at 416 px. Vehicles are large, so the small input loses little. |
-| `models.detector` | `plate_yolo11n.onnx` | Stage 2: the nano plate detector, run only on the vehicle crops. |
-| `models.ocr` | `plate_ocr_lite.onnx` | 1.4 M-parameter OCR, a few ms per plate; gives no number on unreadable plates. |
+| `models.vehicle_detector` | `vehicle_dfine_n_416.onnx` | Stage 1: finds the vehicles (8 types) at 416 px. Vehicles are large, so the small input loses little. |
+| `models.detector` | `plate_dfine_n.onnx` | Stage 2: the nano plate detector, run only on the vehicle crops. |
+| `models.ocr` | `plate_ocr_lite.onnx` | two small networks in one file; gives no number on unreadable plates. |
 | `detect.mode` | `"vehicle_first"` | Plates are searched only inside vehicles: no plates on signs, walls or road. |
 | `detect.max_vehicle_crops` | `9` | Up to 9 vehicles per frame fit one packed 3x3 plate run. |
 | `models.verifier` | plate verifier | Small model that drops non-plates before OCR: fewer false reads and less OCR work. |
@@ -279,11 +283,12 @@ opencv-python numpy`) and copy the results to `/opt/anpr/models/`:
 ```bash
 # detector: 200-500 frames from YOUR cameras (day + night), then check
 # agreement with FP32 on different frames; the command fails if recall < 0.97
-# (shown for the plate detector; the vehicle detector anpr_veh7_n_416.onnx works the same way)
+# (shown for the plate detector; the vehicle detector vehicle_dfine_n_416.onnx works the same way).
+# Not tried yet with the D-FINE models: keep INT8 only if the check passes
 python deploy/raspberry-pi/quantize_models.py detector \
-  models/plate_yolo11n.onnx models/plate_yolo11n_int8.onnx --calib frames/calib
+  models/plate_dfine_n.onnx models/plate_dfine_n_int8.onnx --calib frames/calib
 python deploy/raspberry-pi/quantize_models.py compare-detector \
-  models/plate_yolo11n.onnx models/plate_yolo11n_int8.onnx --images frames/holdout
+  models/plate_dfine_n.onnx models/plate_dfine_n_int8.onnx --images frames/holdout
 
 # OCR (only for the large transformer OCR; plate_ocr_lite is already small):
 # dynamic INT8 of the MatMul/Gemm weights, then compare with FP32 on plate

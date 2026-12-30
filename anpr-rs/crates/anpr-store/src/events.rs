@@ -79,6 +79,10 @@ const STATS_CAMERA_SQL: &str = concat!(
 /// Condition of `confirmed_only`.
 const CONFIRMED_SQL: &str = concat!(" AND ", plate_status_sql!(), " = 'confirmed'");
 
+/// Condition of polling: a vehicle still in view is not finished (see
+/// [`Store::replace_event_for`]); it gets a new, higher `seq` when it is.
+const FINISHED_SQL: &str = " AND json_extract(extra, '$.in_view') IS NULL";
+
 /// Distinct stored plates of a length a fuzzy search can match (covering scan of
 /// `idx_events_plate`).
 const FUZZY_CANDIDATES_SQL: &str = "SELECT DISTINCT plate_text FROM events \
@@ -108,57 +112,70 @@ impl Store {
 
     /// [`insert_event`](Self::insert_event) with the watch list of `owner`.
     pub(crate) fn insert_checked(&self, owner: &str, ev: &mut EventRecord) -> anyhow::Result<()> {
+        self.write_event(owner, ev, false)
+    }
+
+    /// Stores what is now known about a vehicle in place of the event with the same id, if
+    /// there is one. The event gets the next `seq`; pictures no longer used are deleted.
+    pub fn replace_event_for(&self, owner: &str, ev: &mut EventRecord) -> anyhow::Result<()> {
+        let old = self.get_event(&ev.id)?;
+        self.write_event(owner, ev, true)?;
+        if let Some(mut old) = old {
+            let used = [&ev.full_image, &ev.annotated_image, &ev.plate_image, &ev.vehicle_image];
+            for path in [&mut old.full_image, &mut old.annotated_image, &mut old.plate_image, &mut old.vehicle_image] {
+                if path.is_some() && used.contains(&&*path) {
+                    *path = None;
+                }
+            }
+            self.discard_pictures(&old);
+        }
+        Ok(())
+    }
+
+    /// Removes an event and its pictures; `false` when there is none with this id.
+    pub fn remove_event(&self, id: &str) -> anyhow::Result<bool> {
+        let Some(old) = self.get_event(id)? else { return Ok(false) };
+        self.conn.lock().execute("DELETE FROM events WHERE id = ?1", [id])?;
+        self.discard_pictures(&old);
+        Ok(true)
+    }
+
+    /// Finishes the events of vehicles that were in view when the server stopped without
+    /// ending them; to be called before the cameras start. Returns how many there were.
+    pub fn finish_events_in_view(&self) -> anyhow::Result<usize> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        let open: Vec<i64> = tx
+            .prepare("SELECT seq FROM (SELECT seq, extra FROM events ORDER BY seq DESC LIMIT 5000) WHERE json_extract(extra, '$.in_view') IS NOT NULL ORDER BY seq")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for seq in &open {
+            let mut ev = tx.query_row(&format!("SELECT {EVENT_COLUMNS} FROM events WHERE seq = ?1"), [seq], event_from_row)?;
+            if let Some(extra) = ev.extra.as_object_mut() {
+                extra.remove("in_view");
+            }
+            tx.execute("DELETE FROM events WHERE seq = ?1", [seq])?;
+            insert_row(&tx, &ev)?;
+        }
+        tx.commit()?;
+        Ok(open.len())
+    }
+
+    fn write_event(&self, owner: &str, ev: &mut EventRecord, replace: bool) -> anyhow::Result<()> {
         prepare_event(ev, now_ms())?;
         ev.watchlist_hits = match ev.plate_text.as_deref() {
             Some(plate) => self.watch_check_for(owner, plate)?,
             None => Vec::new(),
         };
-        let hits = serde_json::to_string(&ev.watchlist_hits).context("serialising watch list hits")?;
-        let extra = serde_json::to_string(&ev.extra).context("serialising event extra data")?;
-        let hit_count = i64::try_from(ev.watchlist_hits.len()).unwrap_or(i64::MAX);
-        let conn = self.conn.lock();
-        let result = conn.prepare_cached(INSERT_EVENT).and_then(|mut st| {
-            st.execute(params![
-                ev.id,
-                ev.camera_id,
-                ev.source,
-                ev.ts_ms,
-                ev.ts,
-                ev.plate_text,
-                ev.plate_raw,
-                finite(ev.plate_conf),
-                ev.plate_valid,
-                ev.plate_format,
-                ev.state_code,
-                ev.vehicle_type,
-                finite(ev.vehicle_type_conf),
-                ev.vehicle_color,
-                finite(ev.vehicle_color_conf),
-                ev.direction,
-                i64::from(ev.votes),
-                i64::from(ev.reads),
-                bbox_to_json(ev.vehicle_bbox),
-                bbox_to_json(ev.plate_bbox),
-                i64::from(ev.image_w),
-                i64::from(ev.image_h),
-                ev.full_image,
-                ev.annotated_image,
-                ev.plate_image,
-                ev.vehicle_image,
-                hits,
-                hit_count,
-                extra,
-                now_ms(),
-            ])
-        });
-        match result {
-            Ok(_) => {
-                ev.seq = conn.last_insert_rowid();
-                Ok(())
-            }
-            Err(e) if is_unique_violation(&e) => Err(StoreError::DuplicateEvent(ev.id.clone()).into()),
-            Err(e) => Err(anyhow::Error::new(e).context("inserting event")),
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        if replace {
+            tx.execute("DELETE FROM events WHERE id = ?1", [&ev.id])?;
         }
+        let seq = insert_row(&tx, ev)?;
+        tx.commit()?;
+        ev.seq = seq;
+        Ok(())
     }
 
     /// The event with this id, if stored.
@@ -278,6 +295,52 @@ impl Store {
             Ok(acc)
         })?;
         Ok(acc.into_json(from_ms, to_ms, from, to))
+    }
+}
+
+/// Inserts a completed record; returns its `seq`.
+fn insert_row(conn: &Connection, ev: &EventRecord) -> anyhow::Result<i64> {
+    let hits = serde_json::to_string(&ev.watchlist_hits).context("serialising watch list hits")?;
+    let extra = serde_json::to_string(&ev.extra).context("serialising event extra data")?;
+    let hit_count = i64::try_from(ev.watchlist_hits.len()).unwrap_or(i64::MAX);
+    let result = conn.prepare_cached(INSERT_EVENT).and_then(|mut st| {
+        st.execute(params![
+            ev.id,
+            ev.camera_id,
+            ev.source,
+            ev.ts_ms,
+            ev.ts,
+            ev.plate_text,
+            ev.plate_raw,
+            finite(ev.plate_conf),
+            ev.plate_valid,
+            ev.plate_format,
+            ev.state_code,
+            ev.vehicle_type,
+            finite(ev.vehicle_type_conf),
+            ev.vehicle_color,
+            finite(ev.vehicle_color_conf),
+            ev.direction,
+            i64::from(ev.votes),
+            i64::from(ev.reads),
+            bbox_to_json(ev.vehicle_bbox),
+            bbox_to_json(ev.plate_bbox),
+            i64::from(ev.image_w),
+            i64::from(ev.image_h),
+            ev.full_image,
+            ev.annotated_image,
+            ev.plate_image,
+            ev.vehicle_image,
+            hits,
+            hit_count,
+            extra,
+            now_ms(),
+        ])
+    });
+    match result {
+        Ok(_) => Ok(conn.last_insert_rowid()),
+        Err(e) if is_unique_violation(&e) => Err(StoreError::DuplicateEvent(ev.id.clone()).into()),
+        Err(e) => Err(anyhow::Error::new(e).context("inserting event")),
     }
 }
 
@@ -705,6 +768,7 @@ fn page_sql(f: &PageFilters<'_>, access: Access, limit: u32) -> (String, Vec<Sql
         args.push(SqlValue::Integer(before));
     }
     if let Some(after) = f.after_seq {
+        sql.push_str(FINISHED_SQL);
         sql.push_str(" AND seq > ?");
         args.push(SqlValue::Integer(after));
     }

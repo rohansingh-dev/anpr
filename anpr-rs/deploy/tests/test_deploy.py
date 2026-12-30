@@ -377,6 +377,8 @@ class ConfigTests(unittest.TestCase):
                 self.assertEqual(sorted(set(src.struct_fields(name)) - present), [])
 
     def test_example_shows_the_builtin_defaults(self):
+        # Off in the program, so that a settings file from before 1.1.0 still starts; on in the example.
+        RECOMMENDED = {("models", "color"), ("models", "person_detector")}
         doc = tomllib.loads(read(DEPLOY / "anpr.example.toml"))
         checked = 0
         for section, table in doc.items():
@@ -386,7 +388,7 @@ class ConfigTests(unittest.TestCase):
             for name, values in sections:
                 defaults = expected_defaults(name)
                 for key, value in values.items():
-                    if isinstance(value, dict):
+                    if isinstance(value, dict) or (name, key) in RECOMMENDED:
                         continue
                     with self.subTest(key=f"[{name}] {key}"):
                         self.assertIn(key, defaults, "no default found in the Rust source")
@@ -455,9 +457,19 @@ class EnvironmentVariableTests(unittest.TestCase):
         self.assertTrue(any('"ORT_DYLIB_PATH"' in read(p) for p in CRATES.rglob("*.rs")))
 
 
+# NVIDIA packages in Dockerfile.gpu, compared with pypi.org on 2026-12-28.
+NVIDIA_SHA256 = {
+    "nvidia-cublas-cu12==12.9.3.13": "d7d51055f161b317c7105ddaae90e71eda059026074ffef93cf7cde2886bfe72",
+    "nvidia-cuda-nvrtc-cu12==12.9.86": "210cf05005a447e29214e9ce50851e83fc5f4358df8b453155d5e1918094dcb4",
+    "nvidia-cuda-runtime-cu12==12.9.79": "25bba2dfb01d48a9b59ca474a1ac43c6ebf7011f1b0b8cc44f54eb6ac48a96c3",
+    "nvidia-cudnn-cu12==9.29.0.40": "d9b9184290e7f9997bcd7ccaef4e992f7f736e0717755bbd6002afac611e97aa",
+    "nvidia-curand-cu12==10.3.10.19": "49b274db4780d421bd2ccd362e1415c13887c53c214f0d4b761752b8f9f6aa1e",
+}
+
+
 class OnnxRuntimeChecksumTests(unittest.TestCase):
     def test_every_digest_is_a_known_release_digest(self):
-        known = set(ORT_SHA256.values())
+        known = set(ORT_SHA256.values()) | set(NVIDIA_SHA256.values())
         for path in text_files():
             for digest in re.findall(r"\b[0-9a-f]{64}\b", read(path)):
                 with self.subTest(path=path.name, digest=digest[:12]):

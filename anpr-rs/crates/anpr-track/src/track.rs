@@ -124,6 +124,9 @@ pub(crate) struct Link {
     pub(crate) owner: u64,
     /// Milliseconds from that vehicle's last sighting to this track's first one (> 0).
     pub(crate) gap_ms: i64,
+    /// That vehicle was driving on when last seen, or both were in one picture: without a
+    /// plate this track is another vehicle.
+    pub(crate) other: bool,
 }
 
 /// The frame chosen to illustrate the event.
@@ -136,6 +139,8 @@ pub(crate) struct Evidence {
     /// area. Only compared within the same kind.
     pub(crate) score: f32,
     pub(crate) from_read: bool,
+    /// The vehicle box does not touch the edge of the frame.
+    pub(crate) whole: bool,
 }
 
 /// What a track got in the current frame.
@@ -195,6 +200,10 @@ pub(crate) struct Track {
     /// The emitted vehicle this track started from, if any.
     pub(crate) predecessor: Option<Link>,
     pub(crate) evidence: Option<Evidence>,
+    /// Best photo of the vehicle; its score only compares photos equally `whole`.
+    pub(crate) photo: Option<Evidence>,
+    /// When the plate became confident.
+    pub(crate) confident_mono: Option<i64>,
     pub(crate) vehicle_path: Path,
     pub(crate) plate_path: Path,
     /// Largest vehicle box seen, as a fraction of the frame (1 when the frame size was
@@ -243,6 +252,8 @@ impl Track {
             verify_streak: 0,
             predecessor: None,
             evidence: None,
+            photo: None,
+            confident_mono: None,
             vehicle_path: Path::default(),
             plate_path: Path::default(),
             max_vehicle_area_frac: 0.0,
@@ -405,7 +416,9 @@ impl Track {
             Some((label, conf)) => (label.to_owned(), conf),
             None => ("unknown".to_owned(), 0.0),
         };
-        let evidence = self.evidence;
+        let read = self.evidence.filter(|e| e.from_read);
+        let photo = self.photo.filter(|p| read.is_none_or(|r| p.whole && !r.whole));
+        let evidence = photo.or(self.evidence);
         VehicleEvent {
             track_id: self.id,
             first_seen_ms: self.first_raw.min(self.last_raw),
@@ -424,6 +437,9 @@ impl Track {
             hits: self.hits,
             ocr_attempts: self.ocr_attempts,
             merged_tracks: self.merged_from.clone(),
+            is_photo: photo.is_some(),
+            whole_vehicle: evidence.is_some_and(|e| e.whole),
+            read_plate_bbox: read.filter(|_| photo.is_some()).and_then(|r| r.plate_bbox),
         }
     }
 }
@@ -620,7 +636,7 @@ mod tests {
         b.hits = 4;
         b.add_read(ReadRec::new("KA05MN1234".to_owned(), 0.9, 0.8, false, 2), &cfg);
         b.merged_from.push(1);
-        b.predecessor = Some(Link { owner: 9, gap_ms: 800 });
+        b.predecessor = Some(Link { owner: 9, gap_ms: 800, other: false });
         a.verify_streak = 3;
         a.absorb(&mut b, &cfg);
         assert_eq!((a.first_raw, a.first_mono, a.hits), (1_000, 1_000, 4));
@@ -629,7 +645,7 @@ mod tests {
         assert_eq!(a.vote.as_ref().map(|v| v.text.as_str()), Some("KA05MN1234"));
         assert_eq!(a.merged_from, vec![2, 1]);
         // The older track's start decides what the merged object continues.
-        assert_eq!(a.predecessor, Some(Link { owner: 9, gap_ms: 800 }));
+        assert_eq!(a.predecessor, Some(Link { owner: 9, gap_ms: 800, other: false }));
         assert_eq!((a.verify_streak, a.own_support), (0, 0));
         let ev = a.event(EmitReason::Flush);
         assert_eq!((ev.track_id, ev.vehicle_class.as_str(), ev.first_seen_ms), (5, "car", 1_000));

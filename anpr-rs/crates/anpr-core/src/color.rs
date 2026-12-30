@@ -113,6 +113,22 @@ pub fn hsv_bin(h: i32, s: i32, v: i32) -> usize {
     }
 }
 
+/// False for black-and-white pictures (infrared night mode): vehicle colours cannot be known
+/// there, and infrared brightness says nothing about the paint. Looks at about 7,000 pixels.
+pub fn has_colour(frame: &Frame<'_>) -> bool {
+    let (w, h) = (frame.width as usize, frame.height as usize);
+    let (sx, sy) = ((w / 96).max(1), (h / 72).max(1));
+    let (mut n, mut coloured) = (0u32, 0u32);
+    for y in (0..h).step_by(sy) {
+        for x in (0..w).step_by(sx) {
+            let p = &frame.data[(y * w + x) * 3..][..3];
+            n += 1;
+            coloured += u32::from(p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2]) > 20);
+        }
+    }
+    coloured as f32 > 0.001 * n as f32
+}
+
 /// Dominant colour inside `vehicle` with `exclude` boxes (plates) masked out (+15 % margin).
 pub fn dominant_color(frame: &Frame<'_>, vehicle: &BBox, exclude: &[BBox]) -> VehicleColor {
     let unknown = VehicleColor::unknown();
@@ -201,6 +217,9 @@ pub fn dominant_color(frame: &Frame<'_>, vehicle: &BBox, exclude: &[BBox]) -> Ve
     VehicleColor { name: name.into(), hex: Some(hex), share: n as f32 / kept as f32, source: "hsv_heuristic" }
 }
 
+/// Below this the colour model is wrong more often than right (87 hand-labelled vehicles): "unknown".
+const MIN_COLOUR_PROB: f32 = 0.4;
+
 /// Optional learned colour classifier.
 pub struct ColorClassifier {
     model: Model,
@@ -238,6 +257,9 @@ impl ColorClassifier {
             e.into_iter().map(|v| v / s).collect()
         };
         let (i, p) = probs.iter().enumerate().fold((0, 0.0f32), |a, (i, &p)| if p > a.1 { (i, p) } else { a });
+        if p < MIN_COLOUR_PROB {
+            return Ok(VehicleColor { source: "classifier", ..VehicleColor::unknown() });
+        }
         Ok(VehicleColor { name: self.names[i].clone(), hex: None, share: p, source: "classifier" })
     }
 }
@@ -254,6 +276,17 @@ mod tests {
         assert_eq!(rgb_to_hsv(0, 0, 255), (120, 255, 255));
         assert_eq!(rgb_to_hsv(255, 255, 255), (0, 0, 255));
         assert_eq!(rgb_to_hsv(128, 64, 0), (15, 255, 128));
+    }
+
+    #[test]
+    fn infrared_pictures_have_no_colour() {
+        let grey: Vec<u8> = (0..200 * 100u32).flat_map(|i| [(i % 251) as u8; 3]).collect();
+        assert!(!has_colour(&Frame::new(200, 100, &grey).unwrap()));
+        let mut day = grey;
+        for p in day.chunks_exact_mut(3).take(2000) {
+            p.copy_from_slice(&[180, 40, 40]);
+        }
+        assert!(has_colour(&Frame::new(200, 100, &day).unwrap()));
     }
 
     #[test]

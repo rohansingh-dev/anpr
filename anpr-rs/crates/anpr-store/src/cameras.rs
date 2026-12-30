@@ -56,6 +56,18 @@ impl Store {
         Ok(changed > 0)
     }
 
+    /// The number for the next vehicle of a camera (`extra.track_id` of its events): one more
+    /// than the highest ever stored, so a number is never used twice, whatever was restarted
+    /// or deleted.
+    pub fn next_vehicle_number(&self, camera_id: &str) -> anyhow::Result<u64> {
+        let conn = self.conn.lock();
+        let last: Option<i64> = conn
+            .prepare_cached("SELECT last FROM vehicle_numbers WHERE camera_id = ?1")?
+            .query_row([camera_id], |r| r.get(0))
+            .optional()?;
+        Ok(last.and_then(|n| u64::try_from(n).ok()).unwrap_or(0).saturating_add(1))
+    }
+
     /// Deletes a camera; `false` when it did not exist. Its events and evidence stay.
     pub fn camera_delete(&self, id: &str) -> anyhow::Result<bool> {
         let conn = self.conn.lock();

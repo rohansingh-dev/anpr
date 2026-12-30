@@ -43,12 +43,12 @@ sessions_per_model = 1
 
 [models]
 # Edge models (input sizes are read from the ONNX files):
-# stage 1, vehicles: the 416 px export of the Indian 7-class vehicle model;
-vehicle_detector = "/opt/anpr/models/anpr_veh7_n_416.onnx"
+# stage 1, vehicles: the small Indian vehicle model (8 types) at 416 px;
+vehicle_detector = "/opt/anpr/models/vehicle_dfine_n_416.onnx"
 # stage 2, plates: the nano plate detector, run on the vehicle crops.
-detector = "/opt/anpr/models/plate_yolo11n.onnx"
+detector = "/opt/anpr/models/plate_dfine_n.onnx"
 vehicle_typer = ""
-# The small OCR (1.4 M parameters, a few ms per plate on a CPU); it gives
+# The plate reader (two small networks in one file); it gives
 # no number on unreadable plates instead of inventing one. OCR runs only a few
 # times per vehicle (max_ocr_per_track), so it matters less than the detectors.
 ocr = "/opt/anpr/models/plate_ocr_lite.onnx"
@@ -62,6 +62,8 @@ color = ""
 plate_conf = 0.35
 vehicle_conf = 0.40
 iou = 0.45
+# Set for the small vehicle model (servers use other values for theirs).
+big_vehicle_conf = 0.8
 # Vehicles first, then plates only inside them (no plates on signs or road).
 mode = "vehicle_first"
 # Fewer vehicles per frame than a server: one packed 3x3 plate run per frame.

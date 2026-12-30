@@ -28,7 +28,7 @@ dependencies = [
 
 [[package]]
 name = "anpr-camera"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -41,13 +41,14 @@ dependencies = [
 
 [[package]]
 name = "anpr-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anpr-plate",
  "anyhow",
  "chrono",
  "fast_image_resize",
  "image",
+ "jpeg-encoder",
  "ndarray",
  "ort",
  "parking_lot",
@@ -61,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "anpr-plate"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "regex",
  "serde",
@@ -70,7 +71,7 @@ dependencies = [
 
 [[package]]
 name = "anpr-server"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anpr-camera",
  "anpr-core",
@@ -112,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "anpr-store"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anpr-plate",
  "anyhow",
@@ -134,7 +135,7 @@ dependencies = [
 
 [[package]]
 name = "anpr-track"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anpr-plate",
  "serde",
@@ -1237,6 +1238,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "jpeg-encoder"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b454d911ac55068f53495488d8ccd0646eaa540c033a28ee15b07838afafb01f"
 
 [[package]]
 name = "js-sys"

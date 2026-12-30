@@ -163,6 +163,10 @@ pub struct TrackerConfig {
     /// confidence is at least this (`0.6`): fast vehicles cross the view in one or two
     /// frames. Above 1.0 turns it off.
     pub single_hit_conf: f32,
+    /// A vehicle without a plate is reported only when its type confidence is at least this
+    /// and it was fully in view or seen for a second; `0` (the default) reports all. Keeps
+    /// wheels, lights and people that were briefly taken for a vehicle out of the events.
+    pub no_plate_conf: f32,
 }
 
 impl Default for TrackerConfig {
@@ -185,6 +189,7 @@ impl Default for TrackerConfig {
             reread_interval_ms: 1000,
             verify_interval_ms: 0,
             single_hit_conf: 0.6,
+            no_plate_conf: 0.0,
         }
     }
 }
@@ -223,6 +228,7 @@ impl TrackerConfig {
             verify_interval_ms: ms(self.verify_interval_ms),
             // above 1 = off (no confidence reaches it)
             single_hit_conf: if self.single_hit_conf.is_finite() { self.single_hit_conf.clamp(0.0, 1.01) } else { d.single_hit_conf },
+            no_plate_conf: unit(self.no_plate_conf, d.no_plate_conf),
         }
     }
 
@@ -243,6 +249,7 @@ impl TrackerConfig {
         unit("confident_score", self.confident_score);
         unit("single_read_conf", self.single_read_conf);
         unit("min_vehicle_area_frac", self.min_vehicle_area_frac);
+        unit("no_plate_conf", self.no_plate_conf);
         let durations = [
             ("max_missed_ms", self.max_missed_ms),
             ("dedupe_window_ms", self.dedupe_window_ms),
@@ -287,6 +294,9 @@ pub struct FrameAssoc {
     /// Tracks whose best evidence frame is now THIS frame (largest vehicle box so far, for
     /// tracks without a plate read yet). Keep this frame for them.
     pub evidence_improved: Vec<u64>,
+    /// Tracks whose best photo of the vehicle is now THIS frame (the whole vehicle in view
+    /// first, then its plate visible, then size). Keep this frame for them as well.
+    pub photo_improved: Vec<u64>,
     /// `(absorbed, survivor)`: a plate-only track was linked to a vehicle track in this
     /// frame and merged; the absorbed id never emits. Lets callers move per-track state.
     pub merged: Vec<(u64, u64)>,
@@ -385,7 +395,7 @@ pub struct VehicleEvent {
     /// Confidence-weighted majority colour with its confidence, when colours were given.
     pub color: Option<(String, f32)>,
     /// Timestamp of the evidence frame: the frame of the best plate read
-    /// (quality x confidence), else the frame with the largest vehicle box.
+    /// (quality x confidence) when the whole vehicle is in it, else the best photo.
     pub best_ts_ms: i64,
     /// Vehicle box in the evidence frame.
     pub vehicle_bbox: Option<BBox>,
@@ -409,6 +419,27 @@ pub struct VehicleEvent {
     /// support of the plate can be counted from the event alone.
     #[serde(default)]
     pub plate_reads_accepted: Vec<bool>,
+    /// The evidence frame is the one kept for [`FrameAssoc::photo_improved`], not the one
+    /// for [`FrameAssoc::evidence_improved`].
+    #[serde(default)]
+    pub is_photo: bool,
+    /// The whole vehicle is inside the evidence frame.
+    #[serde(default)]
+    pub whole_vehicle: bool,
+    /// Plate box of the best read, in the frame of [`FrameAssoc::evidence_improved`], when
+    /// that is not the evidence frame.
+    #[serde(default)]
+    pub read_plate_bbox: Option<BBox>,
+}
+
+/// Why a track ended without an event of its own (see [`Tracker::take_skipped`](crate::Tracker::take_skipped)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipReason {
+    /// The same vehicle as the event of this track.
+    Repeat(u64),
+    /// It did not qualify: a plate box without a vehicle or read, or a vehicle that
+    /// `min_hits`, `single_hit_conf`, `no_plate_conf` or `min_vehicle_area_frac` leaves out.
+    Unqualified,
 }
 
 /// Counters since the tracker was created.

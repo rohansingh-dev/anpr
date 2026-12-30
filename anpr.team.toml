@@ -31,17 +31,17 @@ sessions_per_model = 0        # 0 = auto (1 on CPU, 2 on GPU)
 # Two stages (detect.mode = "vehicle_first"): vehicles are found first, then plates are
 # searched ONLY inside the vehicles, so signs, shirts, walls and road texture can never
 # become a plate.
-vehicle_detector = "models/anpr_veh7_n.onnx"  # stage 1: car/motorcycle/auto_rickshaw/tempo/truck/bus/bicycle
-                                              # (Raspberry Pi: models/anpr_veh7_n_416.onnx; a COCO model
-                                              #  such as models/vehicle_coco640.onnx also works, COCO types only)
-detector = "models/plate_yolo11s.onnx"        # stage 2: plate detector, run on the vehicle crops
+vehicle_detector = "models/vehicle_dfine_s.onnx"  # stage 1: car/motorcycle/auto_rickshaw/tempo/truck/bus/bicycle/other
+                                              # (Raspberry Pi: models/see its own settings; a COCO model
+                                              #  such as models/person_dfine_s.onnx also works, COCO types only)
+detector = "models/plate_dfine_s.onnx"         # stage 2: plate detector, run on the vehicle crops
 vehicle_typer = ""                            # full_frame mode with a 2-class plate/vehicle detector only (COCO model)
 ocr = "models/plate_ocr_lite.onnx"       # fast (~4 ms CPU), gives no number on unreadable plates; most precise on
                                          # field data. models/anpr_ocr_nrtr.onnx = large PP-OCRv5 (GPU recommended)
 ocr_charset = ""                         # NRTR/CTC charset file; empty = <model>_charset.txt
 verifier = "models/plate_verifier.onnx"  # rejects non-plate boxes before OCR (strongly recommended)
-color = ""                               # optional colour classifier; empty = HSV heuristic
-person_detector = "models/vehicle_coco640.onnx"  # COCO model with a person class: removes "vehicles" that are
+color = "models/vehicle_color.onnx"      # colour model; empty = simple rule (HSV), much less accurate
+person_detector = "models/person_dfine_s.onnx"  # COCO model with a person class: removes "vehicles" that are
                                                  # really a person (the 7-class model has no person class)
 
 [detect]
@@ -49,14 +49,15 @@ mode = "vehicle_first"     # "full_frame" = one pass over the whole frame (close
                            # where the vehicle is not fully in view)
 plate_conf = 0.35
 vehicle_conf = 0.40
-iou = 0.45
+iou = 0.60
 max_vehicle_crops = 18     # vehicles searched for plates per frame, largest first (Pi: 9)
 min_vehicle_px = 40        # vehicles smaller than this (shorter side, pixels) are skipped
 crop_margin = 0.08         # margin around each vehicle box
 crops_per_run = 9          # vehicle crops packed into ONE plate-detector run (1, 4 or 9)
 max_crop_upscale = 3.0     # small far vehicles are enlarged at most this much
 max_vehicle_area_frac = 0.6  # vehicle boxes bigger than this share of the frame are fog / glare ghosts ...
-big_vehicle_conf = 0.8       # ... unless the detector is at least this sure (1.0 above = off)
+big_vehicle_conf = 0.55      # ... unless the detector is at least this sure (1.0 above = off)
+person_keep_conf = 0.60      # a vehicle at least this sure is never removed as "only a person"
 
 # False-positive defence (see docs/ACCURACY.md)
 [gate]
@@ -68,7 +69,7 @@ use_verifier = true
 # verifier_threshold = 0.55           # default: the value stored next to the model
 require_vehicle = false               # per camera override: overview cameras -> true
 min_ocr_conf = 0.50
-min_char_prob = 0.50                  # weakest character; 0.3 lets blurred plates through
+min_char_prob = 0.65                  # weakest character; 0.3 lets blurred plates through
 require_valid_format = true
 min_motion = 0.02                     # live streams: plate area must overlap recent motion
 static_zones = true                   # live streams: learn + ignore spots that never move
@@ -104,11 +105,14 @@ downscale_width = 160
 iou_match = 0.25
 max_missed_ms = 1500
 min_hits = 2
-max_ocr_per_track = 4
+max_ocr_per_track = 8         # a plate is read at most this often ...
+reread_interval_ms = 150      # ... and again after this time, until two reads agree
+verify_interval_ms = 500      # a known plate is read again now and then: another plate = another vehicle, own entry (0 = off)
 dedupe_window_ms = 30000
 emit_without_plate = true
-min_vehicle_area_frac = 0.002
-single_hit_conf = 1.01        # off: one-frame glimpses were saved early, without a plate (every frame is analysed now)
+min_vehicle_area_frac = 0.002  # smaller vehicles without a plate are left out
+single_hit_conf = 0.6         # a vehicle seen in one picture only is saved when its type is at least this sure (above 1 = never)
+no_plate_conf = 0.6           # without a plate: only when the type is this sure and it was fully in view or seen for 1 s (0 = all)
 
 [storage]
 data_dir = "data"

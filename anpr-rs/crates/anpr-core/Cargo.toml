@@ -24,6 +24,7 @@ anpr-plate.workspace = true
 ort.workspace = true
 ndarray.workspace = true
 image.workspace = true
+jpeg-encoder = { workspace = true }
 fast_image_resize.workspace = true
 serde.workspace = true
 serde_json.workspace = true

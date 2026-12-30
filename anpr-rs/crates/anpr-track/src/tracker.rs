@@ -9,7 +9,7 @@ use crate::{
     motion::{Clock, Gate, Kinematics, match_cost},
     track::{Evidence, FrameObs, Link, ReadRec, Track, unit},
     types::{
-        EmitReason, FrameAssoc, NO_TRACK, PlateDet, PlateRead, TrackSplit, TrackView, TrackerConfig, TrackerStats,
+        EmitReason, FrameAssoc, NO_TRACK, PlateDet, PlateRead, SkipReason, TrackSplit, TrackView, TrackerConfig, TrackerStats,
         VehicleDet, VehicleEvent,
     },
 };
@@ -36,6 +36,9 @@ const MATCH_LIMIT: f32 = 1.2;
 const OUT_OF_VIEW_FRAC: f32 = 0.25;
 /// Reach multiplier for the low-confidence second association pass.
 const LOW_STAGE_STRICTNESS: f32 = 0.75;
+/// Reach multiplier for a vehicle missed in the frames before: in a queue the box that turns
+/// up near its expected place is mostly the vehicle behind it, and must get its own event.
+const LOST_STRICTNESS: f32 = 0.35;
 /// Reach multiplier for identity decisions: merges and link overrides.
 const MERGE_STRICTNESS: f32 = 0.5;
 /// IoU with another vehicle's predicted plate needed to override the containment link.
@@ -45,10 +48,17 @@ const OVERRIDE_IOU: f32 = 0.5;
 const CONTAINMENT_COST: f32 = 0.7;
 /// Cost added when a detection's class contradicts the track's established class.
 const CLASS_MISMATCH_COST: f32 = 0.15;
+/// IoU a detection of another class needs to continue a track: the detector may call a van a
+/// car, but a box of another class *beside* the expected place is the next vehicle.
+const OTHER_CLASS_IOU: f32 = 0.3;
+/// Same between two-wheelers and everything larger, which the detector hardly ever confuses.
+const OTHER_KIND_IOU: f32 = 0.6;
 /// Relative quality gain that makes another OCR attempt worthwhile.
 const QUALITY_MARGIN: f32 = 0.05;
-/// A confirmation re-read needs at least this fraction of the best attempted quality.
-const REREAD_MIN_RATIO: f32 = 0.9;
+/// A confirmation re-read needs at least this fraction of the best attempted quality. Lower
+/// than "about as good": a slightly smaller or softer picture of a passing vehicle still
+/// reads the same plate, and at 0.9 vehicles driving away were read once and never confirmed.
+const REREAD_MIN_RATIO: f32 = 0.6;
 /// Quality assumed for reads whose plate detection is unknown (stale association).
 const NEUTRAL_QUALITY: f32 = 0.5;
 /// Evidence score factor for reads the caller did not accept.
@@ -58,6 +68,9 @@ const UNACCEPTED_EVIDENCE_FACTOR: f32 = 0.5;
 const SPLIT_MIN_DISTANCE: f32 = 3.0;
 /// Identity check: confidence such a conflicting read needs.
 const SPLIT_MIN_CONF: f32 = 0.6;
+/// Identity check: when the established plate rests on reads that were not accepted, so many of
+/// the last four places must differ.
+const GUESS_MIN_DIGITS: usize = 3;
 /// Identity check: crop quality needed, as a fraction of the best quality OCR'd so far.
 const VERIFY_MIN_RATIO: f32 = 0.6;
 /// Identity check: every agreeing check doubles the interval to the next one, up to
@@ -69,6 +82,13 @@ const MAX_VERIFY_PER_FRAME: usize = 1;
 /// Dedupe: largest OCR distance between the plates of a vehicle and of the track that
 /// continues it.
 const DEDUPE_FUZZY_DIST: f32 = 1.0;
+/// Dedupe: a plate that differs only by look-alike characters (Q/D/0/O, 8/B, ...) from one
+/// emitted at most this long ago, on a vehicle of the same class, is that vehicle misread,
+/// wherever it is in the picture (a broken track of a moving vehicle). Two real vehicles this
+/// alike seconds apart are far rarer than one read twice.
+const DEDUPE_MISREAD_MS: i64 = 10_000;
+/// Largest OCR distance for that: up to three look-alike characters, no real difference.
+const DEDUPE_MISREAD_DIST: f32 = 0.95;
 /// Dedupe: IoU of a new track's first vehicle box with an emitted vehicle's last one for
 /// the new track to continue it.
 const DEDUPE_VEHICLE_IOU: f32 = 0.5;
@@ -79,6 +99,22 @@ const CONTINUATION_MAX_SIZE_RATIO: f32 = 1.25;
 /// Dedupe: shortest window for a plate-less track to continue an emitted vehicle (it is
 /// otherwise `STALE_FACTOR x max_missed_ms`); covers motion-gate keepalive gaps.
 const CONTINUATION_MIN_WINDOW_MS: i64 = 5_000;
+/// Dedupe: a vehicle that should have gone this far (box diagonals) since it was last seen is
+/// not the one now standing at its old place: on a busy road that is the next vehicle. Nor is
+/// one seen in a single picture: nobody knows that it stood still.
+const DROVE_ON_DIAG: f32 = 0.75;
+/// Dedupe: sightings this close together are of the same moment.
+const SAME_TIME_MS: i64 = 500;
+/// Photo: a box nearer to the edge than this share of the frame's longer side is cut off.
+const EDGE_FRAC: f32 = 0.002;
+/// Photo: a visible plate counts like a vehicle this many times as large.
+const PLATE_IN_PHOTO: f32 = 2.0;
+/// A vehicle without a plate that was never fully in view must be seen this long.
+const NO_PLATE_MS: i64 = 1_000;
+/// Longest time an event with a confident plate waits for a photo of the whole vehicle.
+const PHOTO_WAIT_MS: i64 = 3_000;
+/// Dedupe: two boxes in one picture that overlap less than this are two vehicles.
+const APART_IOU: f32 = 0.3;
 
 /// A usable detection of the current frame.
 #[derive(Debug, Clone, Copy)]
@@ -100,6 +136,8 @@ struct Recent {
     /// The emitted vehicle class (`None` when unknown).
     class: Option<String>,
     last_vehicle: Option<BBox>,
+    /// How it was moving then.
+    motion: Option<Kinematics>,
     last_plate: Option<BBox>,
     last_mono: i64,
 }
@@ -141,6 +179,7 @@ pub struct Tracker {
     /// Frame whose failed OCR attempts were already counted.
     failures_seq: u64,
     pending: Vec<VehicleEvent>,
+    skipped: Vec<(VehicleEvent, SkipReason)>,
     recent: Vec<Recent>,
     /// `(absorbed, survivor)` track indices merged in the current frame.
     frame_merges: Vec<(usize, usize)>,
@@ -173,6 +212,7 @@ impl Tracker {
             frame_plates: Vec::new(),
             failures_seq: 0,
             pending: Vec::new(),
+            skipped: Vec::new(),
             recent: Vec::new(),
             frame_merges: Vec::new(),
             splits: Vec::new(),
@@ -281,6 +321,7 @@ impl Tracker {
         self.associate_plates(ts_ms, now, seq, plates, &mut s);
         let improved = self.apply_observations(ts_ms, now, seq, vehicles);
         self.link_new_tracks(seq, now);
+        self.tell_apart(seq);
         let assoc = self.build_assoc(seq, &s, improved);
 
         self.frame_plates.clear();
@@ -342,6 +383,7 @@ impl Tracker {
         let verify = self.cfg.verify_interval_ms > 0;
         let budget = self.cfg.max_ocr_per_track;
         let seq = self.frame_seq;
+        let dims = self.frame_dims;
         let mut improved: Vec<u64> = Vec::new();
         for (k, read) in reads {
             let Some(&tid) = assoc.plate_tracks.get(*k) else { continue };
@@ -401,9 +443,11 @@ impl Tracker {
                 let factor = if read.valid { 1.0 } else { UNACCEPTED_EVIDENCE_FACTOR };
                 let score = quality * conf * factor;
                 if t.evidence.is_none_or(|e| !e.from_read || score > e.score) {
+                    let vehicle_bbox = t.vehicle_box_in(seq);
                     t.evidence = Some(Evidence {
+                        whole: vehicle_bbox.is_some_and(|b| in_frame(&b, dims)),
                         ts_raw: ts_ms,
-                        vehicle_bbox: t.vehicle_box_in(seq),
+                        vehicle_bbox,
                         plate_bbox: Some(c.bbox),
                         score,
                         from_read: true,
@@ -447,6 +491,15 @@ impl Tracker {
         for i in 0..self.tracks.len() {
             let Some(t) = self.tracks.get(i) else { break };
             if t.done || !t.confident || t.hits < self.cfg.min_hits {
+                continue;
+            }
+            // A plate is often read best while the vehicle is still half out of view.
+            let whole = t.vehicle.is_none() || t.evidence.is_some_and(|e| e.whole) || t.photo.is_some_and(|p| p.whole);
+            let since = t.confident_mono.unwrap_or(now);
+            if let Some(t) = self.tracks.get_mut(i) {
+                t.confident_mono = Some(since);
+            }
+            if !whole && now.saturating_sub(since) < PHOTO_WAIT_MS {
                 continue;
             }
             if let Some(event) = self.try_emit(i, EmitReason::Confident, now) {
@@ -523,15 +576,18 @@ impl Tracker {
             strictness: if low { LOW_STAGE_STRICTNESS } else { 1.0 },
             frame: self.frame_dims,
         };
+        let gate_of = |t: &Track| if t.misses > 0 { Gate { strictness: gate.strictness * LOST_STRICTNESS, ..gate } } else { gate };
         self.assigner.reset(s.rows.len(), s.cols.len());
         for (r, &di) in s.rows.iter().enumerate() {
             let Some(det) = s.vdets.get(di).copied().flatten() else { continue };
             for (c, &ti) in s.cols.iter().enumerate() {
                 let Some(t) = self.tracks.get(ti) else { continue };
                 let (Some(kin), Some(pred)) = (t.vehicle, t.frame.pred_vehicle) else { continue };
-                if let Some(cost) = match_cost(&pred, &det.bbox, kin.motion(now), gate) {
-                    let penalty = vehicles.get(di).map_or(0.0, |v| class_penalty(t, v));
-                    self.assigner.set(r, c, cost + penalty);
+                if let Some(cost) = match_cost(&pred, &det.bbox, kin.motion(now), gate_of(t)) {
+                    let (penalty, min_iou) = vehicles.get(di).map_or((0.0, 0.0), |v| class_conflict(t, v));
+                    if min_iou <= 0.0 || pred.iou(&det.bbox).max(kin.bbox().iou(&det.bbox)) >= min_iou {
+                        self.assigner.set(r, c, cost + penalty);
+                    }
                 }
             }
         }
@@ -634,13 +690,16 @@ impl Tracker {
                 let (pcx, pcy) = det.bbox.center();
                 for (c, &ti) in s.cols.iter().enumerate() {
                     let Some(t) = self.tracks.get(ti) else { continue };
+                    if t.frame.vehicle.is_some_and(|(_, b)| !b.contains_point(pcx, pcy)) {
+                        continue; // its vehicle is seen elsewhere in this frame
+                    }
                     let by_plate = match (t.plate, t.frame.pred_plate) {
                         (Some(kin), Some(pred)) => match_cost(&pred, &det.bbox, kin.motion(now), gate),
                         _ => None,
                     };
                     let cost = by_plate.or_else(|| {
                         let pred = t.frame.pred_vehicle.filter(|_| t.frame.vehicle.is_none())?;
-                        pred.expanded(0.1).contains_point(pcx, pcy).then_some(CONTAINMENT_COST)
+                        pred.contains_point(pcx, pcy).then_some(CONTAINMENT_COST)
                     });
                     if let Some(cost) = cost {
                         self.assigner.set(r, c, cost);
@@ -676,7 +735,8 @@ impl Tracker {
     ///
     /// If a plate-only track was following this plate, it is merged with `vt`. If another
     /// vehicle's track was following it (a plate inside two overlapping vehicle boxes) and
-    /// `vt`'s own plate history disagrees, the plate goes to that track instead.
+    /// `vt`'s own plate history disagrees, the plate goes to that track instead, unless its
+    /// vehicle is seen elsewhere in this frame.
     fn place_linked_plate(&mut self, now: i64, seq: u64, det: &Det, vt: usize) -> usize {
         let strict = Gate { iou_match: self.cfg.iou_match.max(0.3), ..self.plate_gate(MERGE_STRICTNESS) };
         let mut best: Option<(usize, f32)> = None;
@@ -701,7 +761,9 @@ impl Tracker {
             _ => false,
         });
         let x_overlap = self.tracks.get(x).and_then(|t| t.frame.pred_plate).map_or(0.0, |p| p.iou(&det.bbox));
-        if !vt_consistent && x_overlap >= OVERRIDE_IOU { x } else { vt }
+        let (cx, cy) = det.bbox.center();
+        let x_elsewhere = self.tracks.get(x).and_then(|t| t.frame.vehicle).is_some_and(|(_, b)| !b.contains_point(cx, cy));
+        if !vt_consistent && x_overlap >= OVERRIDE_IOU && !x_elsewhere { x } else { vt }
     }
 
     /// Makes plate `k` the track's primary plate of the frame if it ranks higher.
@@ -763,8 +825,10 @@ impl Tracker {
 
     /// Folds the frame's matches into the tracks; returns ids whose vehicle-box evidence
     /// improved.
-    fn apply_observations(&mut self, raw: i64, now: i64, seq: u64, vehicles: &[VehicleDet]) -> Vec<u64> {
+    fn apply_observations(&mut self, raw: i64, now: i64, seq: u64, vehicles: &[VehicleDet]) -> (Vec<u64>, Vec<u64>) {
         let (fw, fh) = self.frame_dims;
+        let boxes: Vec<BBox> = self.tracks.iter().filter(|t| t.absorbed_into.is_none()).filter_map(|t| Some(t.frame.vehicle?.1)).collect();
+        let mut photos = Vec::new();
         let frame_area = fw as f32 * fh as f32;
         let mut improved = Vec::new();
         for t in &mut self.tracks {
@@ -824,6 +888,14 @@ impl Tracker {
             t.frame.seq = seq;
             if let (false, Some((_, vb))) = (t.done, t.frame.vehicle) {
                 let area = vb.area();
+                let whole = in_frame(&vb, (fw, fh));
+                let plate_bbox = t.frame.plate.map(|p| p.1);
+                let seen = visible(&vb, &boxes);
+                let score = area * seen * seen * if plate_bbox.is_some() { PLATE_IN_PHOTO } else { 1.0 };
+                if t.photo.is_none_or(|p| (whole, score) > (p.whole, p.score)) {
+                    t.photo = Some(Evidence { ts_raw: raw, vehicle_bbox: Some(vb), plate_bbox, score, from_read: false, whole });
+                    photos.push(t.id);
+                }
                 if t.evidence.is_none_or(|e| !e.from_read && area > e.score) {
                     t.evidence = Some(Evidence {
                         ts_raw: raw,
@@ -831,15 +903,16 @@ impl Tracker {
                         plate_bbox: t.frame.plate.map(|p| p.1),
                         score: area,
                         from_read: false,
+                        whole,
                     });
                     improved.push(t.id);
                 }
             }
         }
-        improved
+        (improved, photos)
     }
 
-    fn build_assoc(&mut self, seq: u64, s: &Scratch, mut improved: Vec<u64>) -> FrameAssoc {
+    fn build_assoc(&mut self, seq: u64, s: &Scratch, (mut improved, photo_improved): (Vec<u64>, Vec<u64>)) -> FrameAssoc {
         let id_of = |slot: &Option<usize>| {
             slot.map_or(NO_TRACK, |ti| self.tracks.get(self.resolve(ti)).map_or(NO_TRACK, |t| t.id))
         };
@@ -858,7 +931,7 @@ impl Tracker {
         self.stats.detections_ignored = self.stats.detections_ignored.saturating_add(ignored as u64);
         improved.sort_unstable();
         improved.dedup();
-        FrameAssoc { vehicle_tracks, plate_tracks, evidence_improved: improved, merged, frame_seq: seq }
+        FrameAssoc { vehicle_tracks, plate_tracks, evidence_improved: improved, photo_improved, merged, frame_seq: seq }
     }
 
     fn index_of(&self, id: u64) -> Option<usize> {
@@ -1037,6 +1110,7 @@ impl Tracker {
             None => {
                 if self.tracks.get(i).is_some_and(|t| !t.done) {
                     self.stats.tracks_discarded = self.stats.tracks_discarded.saturating_add(1);
+                    self.skip(i, reason, SkipReason::Unqualified);
                 }
             }
         }
@@ -1044,6 +1118,49 @@ impl Tracker {
         if let Some(t) = self.tracks.get_mut(i) {
             t.ended = true;
         }
+    }
+
+    /// What is known now about a vehicle still in view that has no event yet; `None` for a
+    /// plate without a vehicle and for one that looks like a vehicle already reported.
+    #[must_use]
+    pub fn glimpse(&self, track_id: u64) -> Option<VehicleEvent> {
+        let t = self.index_of(track_id).and_then(|i| self.tracks.get(i))?;
+        let open = !t.done && !t.ended && t.absorbed_into.is_none() && t.vehicle.is_some() && t.classes.top().is_some();
+        let new = open && self.qualifies(t, EmitReason::TrackEnded) && self.find_duplicate(t, t.last_mono).is_none();
+        new.then(|| {
+            let mut event = t.event(EmitReason::TrackEnded);
+            if self.has_plate_of_another(t) {
+                event.plate = None;
+                event.plate_bbox = None;
+                event.read_plate_bbox = None;
+            }
+            event
+        })
+    }
+
+    /// The plate of `t` was already reported for another vehicle: `t` is a vehicle of its
+    /// own, reported without a plate, so that each plate is reported once.
+    fn has_plate_of_another(&self, t: &Track) -> bool {
+        let Some(v) = t.vote.as_ref().filter(|v| !v.text.is_empty()) else { return false };
+        self.recent.iter().any(|r| {
+            r.owner != t.id
+                && r.text.as_deref() == Some(v.text.as_str())
+                && t.last_mono.saturating_sub(self.record_state(r).2) <= self.cfg.dedupe_window_ms
+                && self.two_vehicles(t, r)
+        })
+    }
+
+    /// Remembers a track that gets no event (the newest [`MAX_PENDING`]).
+    fn skip(&mut self, i: usize, reason: EmitReason, why: SkipReason) {
+        if let Some(t) = self.tracks.get(i).filter(|_| self.skipped.len() < MAX_PENDING) {
+            self.skipped.push((t.event(reason), why));
+        }
+    }
+
+    /// What the tracks that got no event of their own looked like, and why, since the last
+    /// call. Every track id is in an event, in this list, merged or split off.
+    pub fn take_skipped(&mut self) -> Vec<(VehicleEvent, SkipReason)> {
+        std::mem::take(&mut self.skipped)
     }
 
     /// The track may emit for `reason`: enough hits (or, at its end, a confident plate)
@@ -1060,7 +1177,15 @@ impl Tracker {
         has_plate
             || (self.cfg.emit_without_plate
                 && t.vehicle.is_some()
-                && t.max_vehicle_area_frac >= self.cfg.min_vehicle_area_frac)
+                && t.max_vehicle_area_frac >= self.cfg.min_vehicle_area_frac
+                && self.clear_without_plate(t))
+    }
+
+    /// See [`TrackerConfig::no_plate_conf`].
+    fn clear_without_plate(&self, t: &Track) -> bool {
+        let least = self.cfg.no_plate_conf;
+        let seen = t.photo.is_some_and(|p| p.whole) || t.last_mono - t.first_mono >= NO_PLATE_MS;
+        least <= 0.0 || (seen && t.classes.top().is_some_and(|(_, c)| c >= least))
     }
 
     /// Emits track `i` for `reason` unless it is done, does not qualify or duplicates a
@@ -1075,15 +1200,27 @@ impl Tracker {
             t.done = true;
             t.dedupe_owner = Some(owner);
             self.stats.events_suppressed = self.stats.events_suppressed.saturating_add(1);
+            self.skip(i, reason, SkipReason::Repeat(owner));
             return None;
         }
-        let event = t.event(reason);
+        let borrowed = self.has_plate_of_another(t);
+        if borrowed && !matches!(reason, EmitReason::TrackEnded | EmitReason::Flush) {
+            return None;
+        }
+        let vote = t.vote.as_ref().filter(|_| !borrowed);
+        let mut event = t.event(reason);
+        if borrowed {
+            event.plate = None;
+            event.plate_bbox = None;
+            event.read_plate_bbox = None;
+        }
         let record = Recent {
             owner: t.id,
-            text: t.vote.as_ref().map(|v| v.text.clone()),
-            plate_valid: t.vote.as_ref().is_some_and(|v| v.valid),
+            text: vote.map(|v| v.text.clone()),
+            plate_valid: vote.is_some_and(|v| v.valid),
             class: t.classes.top().map(|(label, _)| label.to_owned()),
             last_vehicle: t.last_vehicle_box(),
+            motion: t.vehicle,
             last_plate: t.last_plate_box(),
             last_mono: t.last_mono,
         };
@@ -1098,11 +1235,12 @@ impl Tracker {
     /// The owner of a recent event that `t` duplicates.
     ///
     /// * The same plate text, emitted for a vehicle last seen at most `dedupe_window_ms`
-    ///   ago.
+    ///   ago, or one that differs only by look-alike characters within `DEDUPE_MISREAD_MS`.
     /// * Or `t` continues the vehicle it started from ([`Track::predecessor`]) and adds
     ///   nothing new: a plate at most one character from that event's (not a valid plate
     ///   where it had an invalid one), or no plate at all when the vehicle class agrees
-    ///   and the track started within [`continuation_window`](Self::continuation_window).
+    ///   and the track started within [`continuation_window`](Self::continuation_window),
+    ///   unless that vehicle was driving on or was seen beside this one ([`Link::other`]).
     ///   A plate where that event had none is never a duplicate.
     fn find_duplicate(&self, t: &Track, now: i64) -> Option<u64> {
         let window = self.cfg.dedupe_window_ms;
@@ -1112,7 +1250,7 @@ impl Tracker {
         let vote = t.vote.as_ref().filter(|v| !v.text.is_empty());
         if let Some(v) = vote {
             for r in &self.recent {
-                if r.owner == t.id || r.text.as_deref() != Some(v.text.as_str()) {
+                if r.owner == t.id || r.text.as_deref() != Some(v.text.as_str()) || self.two_vehicles(t, r) {
                     continue;
                 }
                 let (_, _, last_mono) = self.record_state(r);
@@ -1120,11 +1258,21 @@ impl Tracker {
                     return Some(r.owner);
                 }
             }
+            for r in &self.recent {
+                let Some(earlier) = r.text.as_deref().filter(|_| r.owner != t.id && (r.plate_valid || !v.valid) && !self.two_vehicles(t, r)) else { continue };
+                let (_, _, last_mono) = self.record_state(r);
+                if now.saturating_sub(last_mono) <= window.min(DEDUPE_MISREAD_MS) && same_class(t, r) && ocr_distance(&v.text, earlier) <= DEDUPE_MISREAD_DIST {
+                    return Some(r.owner);
+                }
+            }
         }
         let link = t.predecessor?;
         let r = self.recent.iter().find(|r| r.owner == link.owner)?;
+        if two_wheels(t.classes.top().map(|c| c.0)) != two_wheels(r.class.as_deref()) {
+            return None;
+        }
         let continued = match (vote, r.text.as_deref()) {
-            (None, _) => link.gap_ms <= self.continuation_window() && same_class(t, r),
+            (None, _) => !link.other && link.gap_ms <= self.continuation_window() && same_class(t, r),
             (Some(v), Some(earlier)) => {
                 let upgrade = v.valid && !r.plate_valid;
                 !upgrade && ocr_distance(&v.text, earlier) <= DEDUPE_FUZZY_DIST
@@ -1132,6 +1280,19 @@ impl Tracker {
             (Some(_), None) => false,
         };
         continued.then_some(link.owner)
+    }
+
+    /// `t` and the emitted vehicle `r` are surely two vehicles, whatever their plates say: a
+    /// two-wheeler and something larger, or both in view at once at different places. In dense
+    /// traffic the plate of the scooter in front is easily read as that of the car behind it.
+    fn two_vehicles(&self, t: &Track, r: &Recent) -> bool {
+        let (last_box, _, last_mono) = self.record_state(r);
+        let (Some(mine), Some(theirs)) = (t.last_vehicle_box(), last_box) else { return false };
+        if two_wheels(t.classes.top().map(|c| c.0)) != two_wheels(r.class.as_deref()) {
+            return true;
+        }
+        // two boxes of one vehicle lie on each other
+        (t.last_mono - last_mono).abs() <= SAME_TIME_MS && mine.iou(&theirs) < OTHER_CLASS_IOU
     }
 
     /// Longest gap after which a plate-less track still continues an emitted vehicle:
@@ -1187,11 +1348,35 @@ impl Tracker {
                 let same_spot = continues(t.first_vehicle_box, last_vehicle, DEDUPE_VEHICLE_IOU)
                     || continues(t.first_plate_box, last_plate, DEDUPE_PLATE_IOU);
                 if same_spot && best.is_none_or(|b| gap_ms < b.gap_ms) {
-                    best = Some(Link { owner: r.owner, gap_ms });
+                    best = Some(Link { owner: r.owner, gap_ms, other: self.last_motion(r).is_some_and(|k| k.motion(now).velocity.is_none() || k.travel(now) >= DROVE_ON_DIAG) });
                 }
             }
             if let Some(t) = self.tracks.get_mut(i) {
                 t.predecessor = best;
+            }
+        }
+    }
+
+    /// The movement of the vehicle of dedupe record `r` when it was last seen.
+    fn last_motion(&self, r: &Recent) -> Option<Kinematics> {
+        let live = self.index_of(r.owner).and_then(|i| self.tracks.get(i)).filter(|o| o.absorbed_into.is_none() && !o.split_off);
+        live.filter(|o| o.last_mono >= r.last_mono).map_or(r.motion, |o| o.vehicle)
+    }
+
+    /// Marks tracks seen in this frame together with, but apart from, the vehicle they seemed
+    /// to continue: they are two vehicles.
+    fn tell_apart(&mut self, seq: u64) {
+        for i in 0..self.tracks.len() {
+            let Some(t) = self.tracks.get(i) else { break };
+            let (Some(link), Some(mine)) = (t.predecessor.filter(|l| !l.other), t.vehicle_box_in(seq)) else { continue };
+            let beside = self.tracks.iter().any(|o| {
+                o.id != t.id
+                    && o.absorbed_into.is_none()
+                    && (o.id == link.owner || o.dedupe_owner == Some(link.owner))
+                    && o.vehicle_box_in(seq).is_some_and(|b| b.iou(&mine) < APART_IOU)
+            });
+            if let (true, Some(l)) = (beside, self.tracks.get_mut(i).and_then(|t| t.predecessor.as_mut())) {
+                l.other = true;
             }
         }
     }
@@ -1202,10 +1387,11 @@ impl Tracker {
     fn close_dedupe_record(&mut self, i: usize) {
         let Some(t) = self.tracks.get(i).filter(|t| !t.split_off) else { return };
         let Some(owner) = t.dedupe_owner else { return };
-        let (last_vehicle, last_plate, last_mono) = (t.last_vehicle_box(), t.last_plate_box(), t.last_mono);
+        let (last_vehicle, motion, last_plate, last_mono) = (t.last_vehicle_box(), t.vehicle, t.last_plate_box(), t.last_mono);
         if let Some(r) = self.recent.iter_mut().find(|r| r.owner == owner) {
             if last_mono >= r.last_mono {
                 r.last_vehicle = last_vehicle;
+                r.motion = motion;
                 r.last_plate = last_plate;
                 r.last_mono = last_mono;
             }
@@ -1261,15 +1447,44 @@ fn only_verify(t: &Track, budget: u32) -> bool {
     t.done || t.confident || t.ocr_attempts >= budget
 }
 
-/// Cost added when the detection's class contradicts the track's established class.
-fn class_penalty(t: &Track, det: &VehicleDet) -> f32 {
+/// The box keeps clear of the edges of the frame: the vehicle is not cut off.
+fn in_frame(b: &BBox, (w, h): (u32, u32)) -> bool {
+    let (w, h) = (w as f32, h as f32);
+    let m = (w.max(h) * EDGE_FRAC).max(2.0);
+    w <= 0.0 || h <= 0.0 || (b.x1 > m && b.y1 > m && b.x2 < w - m && b.y2 < h - m)
+}
+
+/// Share of `b` not hidden by the vehicle standing most in front of it (one whose box ends
+/// lower in the picture is nearer to the camera).
+fn visible(b: &BBox, all: &[BBox]) -> f32 {
+    let hidden = all.iter().filter(|o| o.y2 > b.y2).map(|o| {
+        let (w, h) = (o.x2.min(b.x2) - o.x1.max(b.x1), o.y2.min(b.y2) - o.y1.max(b.y1));
+        w.max(0.0) * h.max(0.0)
+    });
+    1.0 - (hidden.fold(0.0, f32::max) / b.area().max(1.0)).min(1.0)
+}
+
+fn two_wheels(class: Option<&str>) -> bool {
+    class.is_some_and(|c| c.eq_ignore_ascii_case("motorcycle") || c.eq_ignore_ascii_case("bicycle"))
+}
+
+/// Cost added, and IoU required, when the detection's class contradicts the track's class.
+fn class_conflict(t: &Track, det: &VehicleDet) -> (f32, f32) {
     let class = det.class_name.trim();
-    if class.is_empty() || class.eq_ignore_ascii_case("unknown") || unit(det.class_conf) < 0.5 {
-        return 0.0;
+    if class.is_empty() || class.eq_ignore_ascii_case("unknown") {
+        return (0.0, 0.0);
     }
     match t.classes.top() {
-        Some((label, conf)) if conf >= 0.5 && !label.eq_ignore_ascii_case(class) => CLASS_MISMATCH_COST,
-        _ => 0.0,
+        Some((label, conf)) if !label.eq_ignore_ascii_case(class) => {
+            let sure = conf >= 0.5 && unit(det.class_conf) >= 0.5;
+            let need = match (two_wheels(Some(label)), two_wheels(Some(class))) {
+                (true, true) => 0.0, // a motorcycle from behind is easily called a bicycle
+                (false, false) => OTHER_CLASS_IOU,
+                _ => OTHER_KIND_IOU,
+            };
+            (if sure { CLASS_MISMATCH_COST } else { 0.0 }, need)
+        }
+        _ => (0.0, 0.0),
     }
 }
 
@@ -1284,7 +1499,17 @@ fn conflicts(t: &Track, text: &str, valid: bool, conf: f32) -> bool {
     valid
         && !text.is_empty()
         && conf >= SPLIT_MIN_CONF
-        && t.vote.as_ref().is_some_and(|v| established(t, v) && ocr_distance(text, &v.text) >= SPLIT_MIN_DISTANCE)
+        && t.vote.as_ref().is_some_and(|v| {
+            let limit = if t.done || t.confident || t.own_support >= 2 { 1 } else { GUESS_MIN_DIGITS };
+            established(t, v) && ocr_distance(text, &v.text) >= SPLIT_MIN_DISTANCE && last_four_differ(text, &v.text) >= limit
+        })
+}
+
+/// In how many of the last four places two plates differ. The same vehicle misread in its
+/// first letters (`GJ02CT6929` for `UP82AT6929`) keeps its number: it is not another vehicle.
+fn last_four_differ(a: &str, b: &str) -> usize {
+    let (mut a, mut b) = (a.bytes().rev(), b.bytes().rev());
+    (0..4).filter(|_| a.next() != b.next()).count()
 }
 
 /// The vehicle class of `t` agrees with the dedupe record's (or either is unknown).

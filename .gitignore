@@ -5,6 +5,8 @@
 !/.gitattributes
 !/README.md
 !/SETUP.md
+!/CHANGELOG.md
+!/LICENCES.md
 !/requirements.txt
 !/run_project.bat
 !/anpr.team.toml
@@ -20,15 +22,17 @@
 
 !/models/
 /models/*
-!/models/anpr_veh7_n.onnx
-!/models/anpr_veh7_n_416.onnx
-!/models/plate_yolo11s.onnx
-!/models/plate_yolo11n.onnx
+!/models/LICENSE-APACHE-2.0.txt
+!/models/vehicle_dfine_s.onnx
+!/models/plate_dfine_s.onnx
+!/models/vehicle_dfine_n_416.onnx
+!/models/plate_dfine_n.onnx
+!/models/person_dfine_s.onnx
+!/models/vehicle_color.onnx
 !/models/plate_verifier.onnx
 !/models/plate_verifier.json
 !/models/plate_ocr_lite.onnx
 !/models/plate_ocr_lite.json
-!/models/vehicle_coco640.onnx
 
 target/
 __pycache__/

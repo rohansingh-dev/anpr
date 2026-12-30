@@ -28,18 +28,21 @@ intra_threads = 0
 sessions_per_model = 0
 
 [models]
-vehicle_detector = "/models/anpr_veh7_n.onnx"   # stage 1: vehicles (7 Indian types)
-detector = "/models/plate_yolo11s.onnx"          # stage 2: plates, searched inside the vehicles
+vehicle_detector = "/models/vehicle_dfine_s.onnx"   # stage 1: vehicles (7 Indian types)
+detector = "/models/plate_dfine_s.onnx"             # stage 2: plates, searched inside the vehicles
 vehicle_typer = ""
 ocr = "/models/plate_ocr_lite.onnx"
 ocr_charset = ""            # default: <model>_charset.txt next to the model
 verifier = "/models/plate_verifier.onnx"
-color = ""
+color = "/models/vehicle_color.onnx"
+person_detector = "/models/person_dfine_s.onnx"  # removes "vehicles" that are only a person
 
 [detect]
 plate_conf = 0.35
 vehicle_conf = 0.40
-iou = 0.45
+iou = 0.60
+big_vehicle_conf = 0.55
+person_keep_conf = 0.60
 mode = "vehicle_first"      # "full_frame" for close-up gate cameras (or per camera: detect_mode)
 
 [stream]

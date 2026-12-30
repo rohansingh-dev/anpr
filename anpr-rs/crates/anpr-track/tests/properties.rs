@@ -113,6 +113,7 @@ fn random_config(rng: &mut Rng) -> TrackerConfig {
             reread_interval_ms: rng.below(3_000) as i64 - 500,
             verify_interval_ms: rng.below(5_000) as i64 - 500,
             single_hit_conf: wild(rng, 0.0, 1.0),
+            no_plate_conf: if rng.chance(0.5) { 0.0 } else { rng.range(0.0, 1.0) },
         },
     }
 }

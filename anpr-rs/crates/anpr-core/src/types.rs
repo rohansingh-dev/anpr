@@ -131,7 +131,7 @@ impl RgbImage {
 }
 
 /// Vehicle classes of the unified Indian detector (index 0 of the model is `plate`).
-pub const VEHICLE_TYPES: &[&str] = &["car", "motorcycle", "auto_rickshaw", "tempo", "truck", "bus", "bicycle"];
+pub const VEHICLE_TYPES: &[&str] = &["car", "motorcycle", "auto_rickshaw", "tempo", "truck", "bus", "bicycle", "other"];
 
 /// Map any detector / COCO label to the public vehicle type vocabulary.
 pub fn canonical_vehicle_type(label: &str) -> Option<&'static str> {
@@ -144,8 +144,9 @@ pub fn canonical_vehicle_type(label: &str) -> Option<&'static str> {
         "truck" | "lorry" => "truck",
         "bus" | "mini-bus" | "minibus" | "tempo-traveller" => "bus",
         "bicycle" | "cycle" => "bicycle",
-        "train" => "train",
-        "tractor" => "tractor",
+        // tractors, construction machines, carts, cycle rickshaws, quads, trams and trains
+        "other" | "others" | "tractor" | "tractor_with_trailer" | "combine_harvester" | "excavator" | "jcb" | "bulldozer" | "road_roller" | "forklift" | "cycle_rickshaw" | "handcart"
+        | "animal_cart" | "atv" | "tram" | "train" => "other",
         _ => return None,
     })
 }

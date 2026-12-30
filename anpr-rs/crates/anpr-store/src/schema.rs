@@ -211,11 +211,32 @@ DROP TABLE watchlist;
 ALTER TABLE watchlist_v3 RENAME TO watchlist;
 ";
 
+/// Last vehicle number given out per camera; created here and before a backup is restored.
+pub(crate) const VEHICLE_NUMBERS: &str = "CREATE TABLE IF NOT EXISTS vehicle_numbers (camera_id TEXT PRIMARY KEY NOT NULL, last INTEGER NOT NULL) WITHOUT ROWID;";
+
+/// Version 4: the last vehicle number (`extra.track_id`) of every camera, so that numbers go on
+/// after a restart and are never used twice, even when old events have been deleted.
+const V4: &str = r"
+CREATE TABLE IF NOT EXISTS vehicle_numbers (camera_id TEXT PRIMARY KEY NOT NULL, last INTEGER NOT NULL) WITHOUT ROWID;
+INSERT INTO vehicle_numbers (camera_id, last)
+    SELECT camera_id, MAX(n) FROM (SELECT camera_id,
+        CASE WHEN json_valid(extra) AND json_type(extra) = 'object' THEN CAST(json_extract(extra, '$.track_id') AS INTEGER) END AS n FROM events)
+    WHERE n > 0 GROUP BY camera_id
+    ON CONFLICT (camera_id) DO UPDATE SET last = MAX(last, excluded.last);
+CREATE TRIGGER IF NOT EXISTS events_vehicle_number AFTER INSERT ON events
+WHEN CASE WHEN json_valid(NEW.extra) THEN json_type(NEW.extra, '$.track_id') = 'integer' END
+BEGIN
+    INSERT INTO vehicle_numbers (camera_id, last) VALUES (NEW.camera_id, json_extract(NEW.extra, '$.track_id'))
+    ON CONFLICT (camera_id) DO UPDATE SET last = MAX(last, excluded.last);
+END;
+";
+
 /// All migrations, in order; `MIGRATIONS[i].version == i + 1`.
 const MIGRATIONS: &[Migration] = &[
     Migration { version: 1, description: "events, watch list, cameras, webhook outbox", sql: V1 },
     Migration { version: 2, description: "event paging and statistics indexes", sql: V2 },
     Migration { version: 3, description: "companies, API keys, usage, stored webhooks, settings", sql: V3 },
+    Migration { version: 4, description: "vehicle numbers that go on after a restart", sql: V4 },
 ];
 
 /// Newest schema version this build creates and understands (`PRAGMA user_version`).
@@ -438,5 +459,31 @@ mod tests {
         conn.pragma_update(None, "user_version", -3).expect("set version");
         let err = migrate(&mut conn).expect_err("negative schema must be refused");
         assert_eq!(err.downcast_ref::<StoreError>(), Some(&StoreError::InvalidSchemaVersion(-3)));
+    }
+
+    #[test]
+    fn vehicle_numbers_are_taken_over_and_kept() {
+        let mut conn = Connection::open_in_memory().expect("in-memory db");
+        for sql in [V1, V2, V3] {
+            conn.execute_batch(sql).expect("version 3 schema");
+        }
+        conn.pragma_update(None, "user_version", 3).expect("set version");
+        let add = |conn: &Connection, id: &str, cam: &str, extra: &str| {
+            conn.execute("INSERT INTO events (id, camera_id, ts_ms, ts, extra, created_ms) VALUES (?1, ?2, 5, 'x', ?3, 5)", [id, cam, extra])
+                .expect("event");
+        };
+        for (id, cam, extra) in [("a", "g1", r#"{"track_id":41}"#), ("b", "g1", r#"{"track_id":7}"#), ("c", "g2", "null"), ("d", "g2", "{bad"), ("e", "g3", "[1]")] {
+            add(&conn, id, cam, extra);
+        }
+        migrate(&mut conn).expect("upgrade");
+        let last = |conn: &Connection, cam: &str| {
+            conn.query_row("SELECT last FROM vehicle_numbers WHERE camera_id = ?1", [cam], |r| r.get::<_, i64>(0)).ok()
+        };
+        assert_eq!((last(&conn, "g1"), last(&conn, "g2"), last(&conn, "g3")), (Some(41), None, None));
+        for (id, cam, extra) in [("f", "g1", r#"{"track_id":42}"#), ("g", "g1", r#"{"track_id":40}"#), ("h", "g2", "{bad"), ("i", "g2", r#"{"track_id":null}"#), ("j", "g3", r#"{"track_id":1}"#)] {
+            add(&conn, id, cam, extra);
+        }
+        conn.execute("DELETE FROM events", []).expect("clean-up");
+        assert_eq!((last(&conn, "g1"), last(&conn, "g2"), last(&conn, "g3")), (Some(42), None, Some(1)));
     }
 }
