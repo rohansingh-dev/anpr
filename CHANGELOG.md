@@ -2,6 +2,13 @@
 
 ## Next version (in work)
 
+**Vehicle model trained for the night (31 Dec).** People on foot were often reported as `motorcycle` at night. The model now learned
+them as a class of their own, which is left out of the exported file, so the API and its vehicle types are unchanged. On night
+pictures kept out of training: people on foot taken for a vehicle 76 -> 14 of 91; auto-rickshaws right 32 -> 44 of 55 (measured at a
+slightly lower limit); motorcycles found 422 -> 410 of 422, where a third of the missing ones are rickshaws or people that the old
+model had marked wrongly. Plate exam: close plates unchanged; road plates found 89.1% -> 88.6%, right 80.1% -> 78.4%, wrong 0.7% as before.
+Set: `training/build_veh13.py`; export with `--limit 0.46 --server-limit 0.40 --merge tractor=other --drop walker`.
+
 **Plate reader trained on its own unsure plates (30 Dec, evening).** Plates marked "Not sure" were read by eye, corrected and used for
 training. Exam, before -> now: close plates right 96.6% -> 97.1% (wrong 0), road plates right 78.2% -> 80.1% (wrong 0.7%, unchanged).
 Recorded vehicles confirmed right: 52 -> 56 of 79, wrong 2 as before. Same speed.
